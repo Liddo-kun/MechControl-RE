@@ -192,7 +192,6 @@ public:
     virtual ~Power() = default;
     bool enabled = false;
     bool uncertain = false;       // Owned overrides may have changed without active-image verification.
-    bool pending = false;         // stage() left overrides for the next GPU start (uncertain too).
     bool modified = false;        // The current configure operation reached a possible hardware write.
     bool input_unmatched = false; // The BIOS has a board input limit that no driver policy matches.
     virtual int stock_watts() const { return static_cast<int>(original_.power.max / 1000); }
@@ -208,9 +207,6 @@ public:
     virtual void set_temp_target(int celsius) { api_->set_temp_target(celsius); }
     virtual bool needs_restart(bool, const config::GpuSettings&);
     virtual void configure(bool, const config::GpuSettings&, bool allow_restart);
-    // Stages the unlock's overrides (or stock) for the next GPU start without restarting the GPU, for when a restart
-    // would black the screen. The driver keeps its active limits until then.
-    virtual void stage(bool unlock);
     virtual void apply(int watts, bool dynamic_boost);
     virtual bool at_most(int);
     virtual bool applied(int);
@@ -223,7 +219,6 @@ private:
     void settle(const config::GpuSettings&);
     void restore_budget(bool restore_f7 = true);
     void restart();
-    Override request(bool unlock, const Currents&) const;
     std::unique_ptr<Api> api_;
     std::unique_ptr<Store> store_;
     Bios original_;

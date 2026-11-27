@@ -1311,8 +1311,10 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         // The G-SYNC key is in the registry and survives.
         if (optimus_offered_ && store_.settings().advanced_optimus) try {
                 std::string log = "[Advanced Optimus] After resume:";
-                if (session_.transport().read_memory(*optimus_.dpmf) == optimus::hybrid && optimus_byte(log))
-                    optimus_note_ = restart_if_safe(log);
+                if (session_.transport().read_memory(*optimus_.dpmf) == optimus::hybrid && optimus_byte(log)) {
+                    optimus_restart(log);
+                    optimus_note_.clear();
+                }
             } catch (const std::exception& ex) {
                 optimus_note_ = ex.what();
                 diagnostic_(std::string("[Advanced Optimus] After resume: ") + ex.what());

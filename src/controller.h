@@ -65,13 +65,13 @@ struct UpdateCheckApply {
     bool enabled;
 };
 // The G-SYNC key (optimus.h). On: writes it to the NVIDIA driver key, again at each start if it is missing. Off: deletes
-// it. Either way the GPU restarts only while Intel drives the panel. Kept with the application settings.
+// it. Either way the GPU restarts. Kept with the application settings.
 struct GsyncKeyApply {
     bool enabled;
 };
-// Advanced Optimus (optimus.h). On: sets the display-mode byte and restarts the GPU while Intel drives the panel;
-// repeated at each start and after a resume that reset the byte. Off: stops that; the byte resets at the next Windows
-// start. Kept with the application settings.
+// Advanced Optimus (optimus.h). On: sets the display-mode byte and restarts the GPU; repeated at each start and after
+// a resume that reset the byte. Off: stops that; the byte resets at the next Windows start. Kept with the application
+// settings.
 struct AdvancedOptimusApply {
     bool enabled;
 };
@@ -413,10 +413,7 @@ private:
     std::string gsync_payload(std::string& log);
     bool gsync_store(bool on, std::string& log);
     bool optimus_byte(std::string& log);
-    std::string restart_hazard();
-    static std::string pending_restart(const std::string& hazard);
-    std::string restart_if_safe(const std::string& log);
-    void optimus_restart();
+    void optimus_restart(const std::string& log);
     config::Json gsync_status() const;
     config::Json optimus_status() const;
     config::Json backlight_status();
@@ -464,7 +461,6 @@ private:
     bool gsync_offered_ = false;            // Fixed at startup: optimus::gsync_reason found nothing missing.
     std::string gsync_reason_, gsync_note_; // Why it is not offered; the last outcome that needs a word.
     optimus::Capability optimus_;
-    bool switch_unknown_ = false;               // The ACPI tables could not be read, so the display switch may be live.
     bool optimus_offered_ = false;              // Fixed at startup: the tables qualify and VEND reads 10DE.
     std::string optimus_reason_, optimus_note_; // Why it is not offered; the last outcome that needs a word.
     ULONGLONG optimus_at_ = 0;                  // The display-mode check after a resume.

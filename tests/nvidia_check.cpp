@@ -37,7 +37,7 @@ void advanced_optimus() {
     check(plain == "80867D1C1D05500010DE2C181D056040E5090D5AB46B" &&
               o::payload(host, gpu, panel, std::nullopt).ends_with("0D5AXXXX"),
           "the key payload names host bridge, GPU, panel and firmware word, XXXX for none");
-    // The key built and tested by hand on 2026-11-27 (AdvancedOptimus driver/test6), which the driver accepted.
+    // The key built and tested by hand on 2026-11-27 (re/advanced-optimus/driver/test6), which the driver accepted.
     auto text = o::key_text("JONXTONGFANGX6AR55XY", plain);
     check(
         text == R"(952468287716Genuine NVIDIA Certified GSync Ready Platform for JONXTONGFANGX6AR55XY - *,DB6"W>@G^LP^*U$Z&G40=4IK$<\M4EYM86?A@_FW4^ - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R))" &&
@@ -58,13 +58,6 @@ void advanced_optimus() {
             R"(952468287716Genuine NVIDIA Certified GSync Ready Platform for MECHCONTROLGSYNCXKEY - ;3!1> +$ \IO)+LMR^X4]PP/HB1^5<0_I+SY&F]F C:^ - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R))",
         "MechControl's key name gives the key the driver's validator accepts");
     refuses([&] { o::key_text("SHORT", plain); }, "a key name other than 20 characters is refused");
-    auto tampered = table;
-    tampered[100] ^= 1;
-    check(o::key_payload(table) == plain &&
-              o::key_payload(o::nbsi_table(o::glob(o::key_text(o::key_name, plain)))) == plain &&
-              !o::key_payload(tampered) && !o::key_payload({}) &&
-              !o::key_payload(Bytes(table.begin(), table.end() - 1)),
-          "a stored key gives back its payload under any name; a changed, cut or empty value gives none");
     auto c = o::inspect(optimus_fixture::tables());
     check(c.reason.empty() && c.switching == "NvDDSN20" && c.memory_calls && c.dpmf == optimus_fixture::dpmf,
           "the ACPI check finds the switch table, the memory methods and DPMF through a named region base");

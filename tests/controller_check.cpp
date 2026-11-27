@@ -164,7 +164,7 @@ void peripheral_intent(const std::filesystem::path& root) {
 }
 struct GpuFixture : nv::Power {
     bool sleeping = false, dlppc_active = true, fail_configure = false, fail_currents = false, fail_budget = false;
-    int reads = 0, sets = 0, restarts = 0, stages = 0;
+    int reads = 0, sets = 0, restarts = 0;
     DWORD restart_delay = 0;
     std::atomic<DWORD> read_delay = 0;
     std::optional<uint32_t> request;
@@ -239,10 +239,6 @@ struct GpuFixture : nv::Power {
         if (g.nvvdd_ma) rails.nv.current = *g.nvvdd_ma;
         if (g.msvdd_ma) rails.ms->current = *g.msvdd_ma;
         ++sets;
-    }
-    void stage(bool) override {
-        ++stages;
-        modified = uncertain = pending = true;
     }
     void apply(int watts, bool) override {
         read();
@@ -1618,13 +1614,12 @@ void advanced_optimus(const std::filesystem::path& root) {
         optimus_fixture::Platform* platform;
     };
     auto run = [&](const char* name, Json settings, const std::function<void(State&)>& setup,
-                   const std::function<void(optimus_fixture::Platform&)>& adjust = {},
-                   std::unique_ptr<nv::Power> gpu = {}) {
+                   const std::function<void(optimus_fixture::Platform&)>& adjust = {}) {
         auto dir = root / name;
         std::filesystem::create_directories(dir);
         if (!settings.is_null()) write_json(dir / "settings.json", settings, false);
-        Run r{std::make_unique<Rig>(dir, false, std::move(gpu), std::function<void(std::function<void()>)>{},
-                                    Lighting::Send{}, setup),
+        Run r{std::make_unique<Rig>(dir, false, nullptr, std::function<void(std::function<void()>)>{}, Lighting::Send{},
+                                    setup),
               nullptr};
         auto p = std::make_unique<optimus_fixture::Platform>();
         if (adjust) adjust(*p);
@@ -1650,22 +1645,21 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.execute(GsyncKeyApply{true}).code == 0 && off.platform->stored == expected && s.memory_writes.empty() &&
               off.platform->restarts == 1 && setting("optimus-off", "gsyncKey") == true &&
               setting("optimus-off", "advancedOptimus") == false,
-          "the G-SYNC key alone writes the key with the profile's firmware word and restarts the GPU under Intel");
+          "the G-SYNC key alone writes the key with the profile's firmware word and restarts the GPU");
     check(c.execute(GsyncKeyApply{true}).code == 0 && off.platform->key_writes == 1 && off.platform->restarts == 1,
           "turning the key on again with it in place writes nothing and does not restart the GPU");
     check(c.execute(AdvancedOptimusApply{true}).code == 0 && s.memory[dpmf] == 4 && s.memory_writes.size() == 1 &&
               off.platform->key_writes == 1 && off.platform->restarts == 2 &&
               setting("optimus-off", "advancedOptimus") == true,
           "Advanced Optimus sets the byte to 4 and restarts the GPU, without touching the key");
-    // A resume that reset the byte while the NVIDIA GPU drives the panel: the byte is restored, the GPU is not
-    // restarted.
+    // A resume that reset the byte, with the NVIDIA GPU on the panel.
     s.memory[dpmf] = 3;
     off.platform->on_nvidia = true;
     c.execute(Resume{});
     c.tick(GetTickCount64() + 7000);
-    check(s.memory[dpmf] == 4 && off.platform->restarts == 2 && off.platform->key_writes == 1 &&
-              !status(c)["note"].get<std::string>().empty(),
-          "after a resume the byte is set again, and the GPU restart waits while the NVIDIA GPU drives the panel");
+    check(s.memory[dpmf] == 4 && off.platform->restarts == 3 && off.platform->key_writes == 1 &&
+              status(c)["note"].get<std::string>().empty(),
+          "after a resume that reset the byte it is set again and the GPU restarted");
     check(c.presentation(true, false, 0)["backlight"]["percent"] == 100 && c.execute(BacklightApply{50}).code == 0 &&
               off.platform->level == 400 && off.platform->source == 2 && c.execute(BacklightApply{5}).code == 1 &&
               off.platform->level == 400,
@@ -1673,11 +1667,9 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.execute(AdvancedOptimusApply{false}).code == 0 && setting("optimus-off", "advancedOptimus") == false &&
               off.platform->stored == expected && s.memory_writes.size() == 2,
           "turning Advanced Optimus off keeps the key and writes no memory");
-    check(c.execute(GsyncKeyApply{false}).code == 0 && off.platform->stored.empty() && off.platform->restarts == 2 &&
-              setting("optimus-off", "gsyncKey") == false &&
-              status(c, "gsyncKey")["note"].get<std::string>().starts_with(
-                  "Takes effect the next time the GPU starts (restart Windows)"),
-          "turning the key off with the switch live on the NVIDIA GPU deletes it and says when it takes effect");
+    check(c.execute(GsyncKeyApply{false}).code == 0 && off.platform->stored.empty() && off.platform->restarts == 4 &&
+              setting("optimus-off", "gsyncKey") == false,
+          "turning the key off deletes it and restarts the GPU");
     off.platform->on_nvidia = false;
     check(c.presentation(true, false, 0)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
           "with Intel on the panel there is no backlight slider");
@@ -1725,61 +1717,6 @@ void advanced_optimus(const std::filesystem::path& root) {
               fixed.rig->controller->execute(GsyncKeyApply{true}).code == 1 && fixed.platform->key_writes == 0 &&
               status(*fixed.rig->controller)["available"] == true,
           "a panel without adaptive sync is not offered the key; Advanced Optimus does not depend on it");
-    // A key built by hand under another name for the same IDs and firmware word stays; one with another word does not.
-    auto hand = [&](std::optional<uint16_t> firmware) {
-        return o::nbsi_table(o::glob(o::key_text("JONXTONGFANGX6AR55XY", o::payload({0x8086, 0x7D1C, 0x1D05, 0x5000},
-                                                                                    {0x10DE, 0x2C18, 0x1D05, 0x6040},
-                                                                                    {0xE509, 0x0D5A}, firmware))));
-    };
-    auto same = run(
-        "optimus-hand", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },
-        [&](optimus_fixture::Platform& p) { p.stored = hand(uint16_t{0xB46B}); });
-    auto kept = same.rig->controller->execute(GsyncKeyApply{true});
-    check(same.platform->key_writes == 0 && same.platform->restarts == 0 && kept.code == 0 &&
-              kept.text == "G-SYNC key already in place." &&
-              status(*same.rig->controller, "gsyncKey")["note"].get<std::string>().empty(),
-          "a hand-built key for the same IDs and firmware word is neither rewritten nor followed by a restart");
-    auto other = run(
-        "optimus-hand-other", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },
-        [&](optimus_fixture::Platform& p) { p.stored = hand(std::nullopt); });
-    check(other.platform->stored == expected && other.platform->restarts == 1,
-          "a hand-built key with another firmware word is replaced");
-
-    // The unlock's GPU restart under the same guard.
-    auto locked = [] {
-        auto g = std::make_unique<GpuFixture>();
-        g->enabled = false;
-        return g;
-    };
-    auto live_gpu = locked();
-    auto* live_driver = live_gpu.get();
-    auto live = run(
-        "optimus-unlock-live", nullptr, [&](State& st) { memory(st, 4); },
-        [](optimus_fixture::Platform& p) { p.on_nvidia = true; }, std::move(live_gpu));
-    auto staged = live.rig->controller->execute(GpuUnlock{true});
-    auto after = live.rig->controller->execute(GpuUnlock{false});
-    check(staged.code == 1 && staged.text.find("Takes effect the next time the GPU starts") != std::string::npos &&
-              live_driver->restarts == 0 && live_driver->stages == 1 && after.code == 1 &&
-              after.text.find("staged") != std::string::npos && live_driver->stages == 1,
-          "with the switch live on the NVIDIA GPU the unlock is staged for the next GPU start, not restarted, and "
-          "further limit changes wait");
-    auto direct_gpu = locked();
-    auto* direct_driver = direct_gpu.get();
-    auto direct = run(
-        "optimus-unlock-dgpu", nullptr, [&](State& st) { memory(st, 3); },
-        [](optimus_fixture::Platform& p) {
-            p.acpi = optimus_fixture::tables(false);
-            p.on_nvidia = true;
-        },
-        std::move(direct_gpu));
-    check(direct.rig->controller->execute(GpuUnlock{true}).code == 0 && direct_driver->restarts == 1 &&
-              direct_driver->stages == 0,
-          "without the switch table (dGPU-only mode) the unlock restarts the GPU with the panel on it");
-    auto intel_gpu = locked();
-    auto* intel_driver = intel_gpu.get();
-    auto intel = run("optimus-unlock-intel", nullptr, [&](State& st) { memory(st, 4); }, {}, std::move(intel_gpu));
-    check(intel.rig->controller->execute(GpuUnlock{true}).code == 0 && intel_driver->restarts == 1,
-          "with the switch on Intel the unlock restarts the GPU");
 }
 void ec_bypass(const std::filesystem::path& root) {
     std::vector<std::string> logs;

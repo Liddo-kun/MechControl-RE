@@ -119,22 +119,18 @@ driver 621.24). Nothing is flashed.
 the NVIDIA driver's registry key, for laptops whose BIOS has none. It appears with an NVIDIA GPU
 and a screen that declares adaptive sync, in any BIOS display mode. It only has an effect while
 the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of Advanced Optimus), from the next
-GPU or Windows start: MechControl restarts the GPU when you change it (the screen blinks), except
-while Advanced Optimus has the screen on the NVIDIA GPU, where it says to restart Windows. A key
-already there for the same chipset, GPU and screen is kept. Turning it off removes the key the same
-way.
+GPU or Windows start: MechControl restarts the GPU when you change it (the screen blinks). Turning
+it off removes the key the same way.
 
 **Advanced Optimus** is for laptops whose BIOS has the display switch but hides it. With it on,
 NVIDIA Control Panel's **Manage Display Mode** moves the laptop screen between the Intel and
 NVIDIA GPUs while Windows runs. It appears only when the BIOS is in its hybrid display mode
 (MSHybrid) and its ACPI tables have everything it needs. At every start, and after a sleep that
-reset it, MechControl sets the BIOS's display-mode byte in memory and restarts the GPU while Intel
-drives the screen. Turning it off stops that; the byte resets at the next Windows restart. Known
-problems: switching back to Intel can freeze the picture until **Win+Ctrl+Shift+B**, and
-restarting the GPU while the switch has the screen on the NVIDIA GPU leaves it black until Windows
-restarts. MechControl therefore never restarts the GPU in that state: a GPU unlock change made
-there takes effect the next time the GPU starts (restart Windows). On the NVIDIA side the brightness keys do nothing; **Screen backlight (NVIDIA side)**
-appears there and sets the backlight through the BIOS's EC method instead.
+reset it, MechControl sets the BIOS's display-mode byte in memory and restarts the GPU. Turning it
+off stops that; the byte resets at the next Windows restart. Known problem: switching back to Intel
+can freeze the picture until **Win+Ctrl+Shift+B**. On the NVIDIA side the brightness keys do
+nothing; **Screen backlight (NVIDIA side)** appears there and sets the backlight through the BIOS's
+EC method instead.
 
 ## V/F curve
 

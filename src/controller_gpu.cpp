@@ -59,9 +59,7 @@ void Controller::nvidia_work(const std::function<void()>& work) {
         }
         if (gpu_driver_uncertain_)
             nvidia_error_ =
-                nvidia_ && nvidia_->pending
-                    ? "NVIDIA limits are staged and take effect the next time the GPU starts (restart Windows); GPU limit changes wait until then"
-                    : "NVIDIA limits changed without active verification; restart Windows and reopen MechControl before normal GPU changes";
+                "NVIDIA limits changed without active verification; restart Windows and reopen MechControl before normal GPU changes";
     };
     try {
         run_blocking_(work);
@@ -118,17 +116,6 @@ void Controller::configure_gpu(const nv::ProfilePlan& plan) {
     if (!plan.restart) {
         nvidia_work([&] { driver.configure(plan.unlock, g, false); });
         return;
-    }
-    // While the display switch has the panel on the NVIDIA GPU, a restart leaves the screen black: stage instead.
-    if (auto hazard = restart_hazard(); !hazard.empty()) {
-        bool reset = false;
-        nvidia_work([&] { reset = driver.needs_restart(plan.unlock, g); });
-        if (reset) {
-            nvidia_work([&] { driver.stage(plan.unlock); });
-            writes_started_ = true;
-            diagnostic_("NVIDIA GPU not restarted (" + hazard + "); limits staged for the next GPU start");
-            throw std::runtime_error(pending_restart(hazard));
-        }
     }
     // The background work owns NVIDIA exclusively; only this thread can touch EC.
     // Its completion returns before any normal profile writes resume.

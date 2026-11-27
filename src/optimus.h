@@ -55,10 +55,7 @@ std::string key_text(std::string_view name, std::string_view payload);
 inline constexpr std::string_view key_name = "MECHCONTROLGSYNCXKEY";
 Bytes glob(std::string_view text);   // FNV-1a 64 hash, "KV", size, version 1, text
 Bytes nbsi_table(const Bytes& glob); // The RMemNBSItable value: an NBSI directory holding the one glob
-// The payload of an RMemNBSItable value built this way under any 20-character name (a hand-built key too); empty for
-// anything else.
-std::optional<std::string> key_payload(const Bytes& table);
-std::string hex4(uint16_t); // "0D5A"
+std::string hex4(uint16_t);          // "0D5A"
 std::optional<uint16_t> parse_hex4(std::string_view);
 // Whether an EDID declares adaptive sync: a DisplayID 2.x Adaptive-Sync data block (tag 0x2B, how eDP panels declare
 // it) or a CTA-861 vendor block with AMD's OUI 00001A (FreeSync). A range-limits descriptor alone is not taken as one,
