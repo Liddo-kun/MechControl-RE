@@ -202,6 +202,8 @@ void ControlWorker::run(std::stop_token stop) {
                     report["nvidia"] = nv::diagnostic();
                     config::write_json(options_.report, report, false);
                     log_.write("NVIDIA diagnostic readings finished");
+                    report["advancedOptimus"] = optimus::diagnostic(session->transport(), *optimus::windows_platform());
+                    config::write_json(options_.report, report, false);
                 }
             }
         }

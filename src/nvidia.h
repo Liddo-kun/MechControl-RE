@@ -157,6 +157,16 @@ public:
     // The device's last power state as Windows recorded it: 0-3 for D0-D3, -1 when unknown. Does not touch the GPU.
     static int power_state(const std::wstring& instance);
     static int adapter_power_state(); // power_state of the adapter device() finds, for callers without a Store.
+    // The adapter device() finds: its first hardware ID and its instance. Does not touch the driver or the GPU.
+    struct Adapter {
+        std::wstring hardware, instance;
+    };
+    static std::optional<Adapter> adapter();
+    // RMemNBSItable in that adapter's driver key, beside the romOverride records: an NBSI table the driver reads
+    // before it asks the BIOS, which holds the G-SYNC key of Advanced Optimus (optimus.h). Empty when absent;
+    // setting an empty table deletes the value. Neither needs NVAPI.
+    static Bytes nbsi_table();
+    static void set_nbsi_table(const Bytes&);
     Bios open(const Bytes&, bool& staged, bool& discarded);
     void stage(const Bios&, const std::vector<Record>&);
     bool matches(const std::vector<Record>&);
@@ -218,6 +228,8 @@ private:
     std::optional<bool> budget_boost_;
     std::function<void(const std::string&)> log_;
 };
+// Restarts a PnP device with pnputil and waits up to 60 s for it. started runs once pnputil is running.
+void restart_device(const std::wstring& instance, const std::function<void()>& started = {});
 // The report's NVIDIA section: null without an NVIDIA adapter, otherwise its device ID and Api::diagnostic().
 // Connects to the driver, which wakes a sleeping GPU.
 config::Json diagnostic();

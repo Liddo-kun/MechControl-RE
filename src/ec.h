@@ -5,6 +5,8 @@
 
 namespace mech {
 inline constexpr uint32_t ecReadIoctl = 0x9C40A488, ecWriteIoctl = 0x9C40A48C, ecSpecIoctl = 0x9C40A500;
+// The Uniwill driver's byte access to physical memory (DSDT INOU.MMRB and MMWB). A read result above 0xFF is a failure.
+inline constexpr uint32_t memReadIoctl = 0x9C40A490, memWriteIoctl = 0x9C40A498;
 // The driver ABI is signed int32 addresses and uint32 output, not native long/pointers.
 // Channel injection checks request words above the Windows wrapper without opening hardware.
 class EcChannel {
@@ -20,10 +22,12 @@ public:
     EcTransport(std::unique_ptr<EcChannel> channel, std::function<void(const std::string&)> diagnostic = {});
     uint8_t read(int32_t address);
     uint32_t spec(int index);
+    uint8_t read_memory(uint32_t address);
 
 private:
     friend class WriteGuard;
     void write(int32_t address, uint8_t value);
+    void write_memory(uint32_t address, uint8_t value);
     uint32_t retry(uint32_t code, std::span<const int32_t> input);
     std::unique_ptr<EcChannel> channel_;
     std::function<void(const std::string&)> diagnostic_;
@@ -46,6 +50,10 @@ public:
     void bitfield(int32_t address, uint8_t mask, uint8_t value);
     // Preflight every address before any write. A driver failure is still a partial apply.
     void apply(std::span<const EcWrite> writes);
+    // The only memory write the app makes: the BIOS's display-mode byte DPMF from 3 (hybrid) to 4 (Advanced Optimus,
+    // optimus.h), only where the NVIDIA vendor ID 10DE sits four bytes before it. Read back. Returns false, writing
+    // nothing, when the byte already reads 4; throws on any other value.
+    bool display_mode(uint32_t dpmf);
     std::function<bool()> recover;
 
 private:

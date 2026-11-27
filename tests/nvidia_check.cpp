@@ -1,4 +1,5 @@
 #include "nvidia.h"
+#include "optimus_fixture.h"
 #include "win_handle.h"
 #include "config_text.h"
 #include <algorithm>
@@ -22,6 +23,51 @@ template <class F> void refuses(F f, const char* message) {
         failed = true;
     }
     check(failed, message);
+}
+// The G-SYNC key and the ACPI check of Advanced Optimus (optimus.h).
+void advanced_optimus() {
+    namespace o = mech::optimus;
+    o::Ids host{0x8086, 0x7D1C, 0x1D05, 0x5000}, gpu{0x10DE, 0x2C18, 0x1D05, 0x6040};
+    o::Panel panel{0xE509, 0x0D5A};
+    check(o::parse_pci(L"PCI\\VEN_8086&DEV_7D1C&SUBSYS_50001D05&REV_10") == host &&
+              o::parse_pci(L"pci\\ven_10de&dev_2c18&subsys_60401d05") == gpu &&
+              !o::parse_pci(L"PCI\\VEN_10DE&DEV_2C18") && !o::parse_pci(L"USB\\VEN_10DE&DEV_2C18&SUBSYS_60401D05"),
+          "PCI hardware IDs give vendor, device, subsystem vendor and subsystem");
+    auto plain = o::payload(host, gpu, panel, uint16_t{0xB46B});
+    check(plain == "80867D1C1D05500010DE2C181D056040E5090D5AB46B" &&
+              o::payload(host, gpu, panel, std::nullopt).ends_with("0D5AXXXX"),
+          "the key payload names host bridge, GPU, panel and firmware word, XXXX for none");
+    // The key built and tested by hand on 2026-11-27 (AdvancedOptimus driver/test6), which the driver accepted.
+    auto text = o::key_text("JONXTONGFANGX6AR55XY", plain);
+    check(
+        text == R"(952468287716Genuine NVIDIA Certified GSync Ready Platform for JONXTONGFANGX6AR55XY - *,DB6"W>@G^LP^*U$Z&G40=4IK$<\M4EYM86?A@_FW4^ - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R))" &&
+            o::key_text("JONXTONGFANGX6AR55XY", o::payload(host, gpu, panel, std::nullopt)) ==
+                R"(952468287716Genuine NVIDIA Certified GSync Ready Platform for JONXTONGFANGX6AR55XY - *,DB6"W>@G^LP^*U$Z&G40=4IK$<\M4EYM86?A@_\;ZD - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R))",
+        "the key text matches the hand-built keys the driver accepted, with and without firmware word");
+    auto g = o::glob(text);
+    auto table = o::nbsi_table(g);
+    const Bytes hash{0x4D, 0xE6, 0xEC, 0xA5, 0x6B, 0x21, 0x2C, 0xF4, 0x4B, 0x56, 0xD9, 0, 0, 0, 1, 0},
+        head{0x49, 0x53, 0x42, 0x4E, 0xE5, 0, 0, 0, 1, 1, 0x4B, 0x56};
+    check(g.size() == 217 && std::equal(hash.begin(), hash.end(), g.begin()) && table.size() == 229 &&
+              std::equal(head.begin(), head.end(), table.begin()) && std::equal(g.begin(), g.end(), table.begin() + 12),
+          "glob hash and RMemNBSItable layout match the files the driver read in test 7");
+    // The same IDs under MechControl's name, as gsync_cookie.py builds it; the driver's validator code, run on a copy
+    // of nvlddmkm.sys 621.24, returns status 0xA for it.
+    check(
+        o::key_text(o::key_name, plain) ==
+            R"(952468287716Genuine NVIDIA Certified GSync Ready Platform for MECHCONTROLGSYNCXKEY - ;3!1> +$ \IO)+LMR^X4]PP/HB1^5<0_I+SY&F]F C:^ - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R))",
+        "MechControl's key name gives the key the driver's validator accepts");
+    refuses([&] { o::key_text("SHORT", plain); }, "a key name other than 20 characters is refused");
+    auto c = o::inspect(optimus_fixture::tables());
+    check(c.reason.empty() && c.switching == "NvDDSN20" && c.memory_calls && c.dpmf == optimus_fixture::dpmf,
+          "the ACPI check finds the switch table, the memory methods and DPMF through a named region base");
+    check(!o::inspect(optimus_fixture::tables(false)).reason.empty() &&
+              !o::inspect(optimus_fixture::tables(true, false)).reason.empty() &&
+              !o::inspect(optimus_fixture::tables(true, true, 3)).dpmf,
+          "no switch table, no memory methods or DPMF outside system memory withholds the feature");
+    auto cut = optimus_fixture::tables();
+    cut.dsdt.resize(cut.dsdt.size() - 3);
+    check(!o::inspect(cut).dpmf, "a truncated field list is not read past the table");
 }
 // Structural ROM from the source BiosFixture, not an OEM image.
 struct Fixture {
@@ -689,6 +735,7 @@ int main(int argc, char** argv) {
         packets();
         bios_and_recovery(root);
         rtx40();
+        advanced_optimus();
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << "FAIL " << ex.what() << '\n';

@@ -5,6 +5,7 @@
 #include "vf_curve.h"
 #include "peripherals.h"
 #include "ble.h"
+#include "optimus.h"
 #include <algorithm>
 #include <variant>
 
@@ -62,6 +63,17 @@ struct GpuKeepAwakeApply {
 // Application setting; the UI runs the daily update check itself (update.h).
 struct UpdateCheckApply {
     bool enabled;
+};
+// Advanced Optimus (optimus.h). On: writes the G-SYNC key and the display-mode byte and restarts the GPU while Intel
+// drives the panel; repeated at each start and after a resume that reset the byte. Off: deletes the key. Kept with the
+// application settings.
+struct AdvancedOptimusApply {
+    bool enabled;
+};
+// The panel backlight through the BIOS's EC method, while the NVIDIA GPU drives the panel and its brightness keys do
+// nothing. Percent; not saved.
+struct BacklightApply {
+    int percent;
 };
 // Millivolts below stock, stored in the BIOS and not in a slot; see VoltageOffset.
 struct VoltageOffsetApply {
@@ -171,7 +183,7 @@ using ControlCommand =
                  GpuUnlock, DlppcApply, CliCommand, LightingApply, LightingIdle, DimmingApply, PeripheralRead,
                  CoolerRequest, BatteryPage, UiRead, UiPage, UiPreflight, FanMaster, FanEdit, FanRead, PowerTransition,
                  EcBypassApply, CoolerFlag, ChargeLimitApply, AcAutoBootApply, GpuKeepAwakeApply, UpdateCheckApply,
-                 VoltageOffsetApply, VfRead, VfApply, VfForget, VfIntro>;
+                 VoltageOffsetApply, VfRead, VfApply, VfForget, VfIntro, AdvancedOptimusApply, BacklightApply>;
 // How the worker treats each command. Every command needs an entry: command_traits() fails to compile without one.
 struct CommandTraits {
     bool notification = false; // Lifecycle event, run even during the wait for a blocking device operation.
@@ -206,6 +218,8 @@ inline CommandTraits traits(const AcAutoBootApply&) { return {.stale = tab::batt
 inline CommandTraits traits(const GpuKeepAwakeApply&) { return {.present = true}; }
 inline CommandTraits traits(const UpdateCheckApply&) { return {.present = true}; }
 inline CommandTraits traits(const VoltageOffsetApply&) { return {.present = true}; }
+inline CommandTraits traits(const AdvancedOptimusApply&) { return {.stale = tab::power}; }
+inline CommandTraits traits(const BacklightApply&) { return {.stale = tab::power}; }
 inline CommandTraits traits(const LightingApply&) { return {.stale = tab::lighting}; }
 inline CommandTraits traits(const LightingIdle&) { return {.stale = tab::lighting}; }
 inline CommandTraits traits(const DimmingApply&) { return {.stale = tab::lighting}; }
@@ -302,6 +316,8 @@ public:
     bool input_power_wanted() const { return visible_ && ui_page_ == 6; }
     unsigned input_power_poll(ULONGLONG now);
     void input_power_stop();
+    // The checks replace the Windows side of Advanced Optimus before start().
+    void optimus_platform(std::unique_ptr<optimus::Platform> platform) { optimus_platform_ = std::move(platform); }
 
 private:
     uint8_t read(const char*);
@@ -352,7 +368,8 @@ private:
         run(const UiPreflight&), run(const FanMaster&), run(const FanEdit&), run(const FanRead&),
         run(const PowerTransition&), run(const EcBypassApply&), run(const CoolerFlag&), run(const ChargeLimitApply&),
         run(const AcAutoBootApply&), run(const GpuKeepAwakeApply&), run(const UpdateCheckApply&),
-        run(const VoltageOffsetApply&), run(const VfRead&), run(const VfApply&), run(const VfForget&), run(const VfIntro&);
+        run(const VoltageOffsetApply&), run(const VfRead&), run(const VfApply&), run(const VfForget&),
+        run(const VfIntro&), run(const AdvancedOptimusApply&), run(const BacklightApply&);
     cli::Reply cli(const std::vector<std::string>&);
     config::Json status();
     config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget();
@@ -385,6 +402,12 @@ private:
     nv::TempTarget& read_temp_target();
     void apply_temp_target(int celsius);
     config::Json temp_target_status();
+    void optimus_start();
+    void optimus_apply(const char* when);
+    optimus::Bytes optimus_key(std::string& log);
+    void optimus_restart();
+    config::Json optimus_status() const;
+    config::Json backlight_status();
     nv::Api& vf_api();
     std::filesystem::path vf_directory() const;
     std::shared_ptr<VfReading> vf_read(nv::Api&);
@@ -425,6 +448,11 @@ private:
     std::string bypass_unavailable_, bypass_status_, bypass_reason_, gpu_unprotected_;
     VoltageOffset voltage_{.unavailable = "not read"}; // What the BIOS held when last read or written.
     std::string voltage_note_;
+    std::unique_ptr<optimus::Platform> optimus_platform_;
+    optimus::Capability optimus_;
+    bool optimus_offered_ = false;              // Fixed at startup: the tables qualify and VEND reads 10DE.
+    std::string optimus_reason_, optimus_note_; // Why it is not offered; the last outcome that needs a word.
+    ULONGLONG optimus_at_ = 0;                  // The display-mode check after a resume.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.
     EcSession& session_;
     const config::Validation& features_;

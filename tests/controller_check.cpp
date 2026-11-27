@@ -1,5 +1,6 @@
 #include "controller.h"
 #include "vf_fixture.h"
+#include "optimus_fixture.h"
 #include "worker.h"
 #ifdef MECHCONTROL_WITH_CLI
 #include "cli_server.h"
@@ -26,7 +27,9 @@ struct State {
     bool activated = false, repair_fans_on_activation = false;
     int fan_reads_before_activation = 0;
     bool amd = false;
-    std::optional<EcWrite> consumed; // A request bit the EC clears as soon as it is written.
+    std::optional<EcWrite> consumed;    // A request bit the EC clears as soon as it is written.
+    std::map<uint32_t, uint8_t> memory; // Physical memory through the driver's memory calls.
+    std::vector<std::pair<uint32_t, int>> memory_writes;
     State() {
         for (auto [a, v] : std::initializer_list<std::pair<int, int>>{
                  {0x740, 26},   {0x741, 1},    {0x727, 128},  {0x7D2, 1},  {0x783, 100}, {0x784, 150},
@@ -58,6 +61,15 @@ public:
             if (a >= 0xF00 && a < 0xF70 && !s_->activated) ++s_->fan_reads_before_activation;
             if (s_->fail_read == a) throw std::system_error(ERROR_GEN_FAILURE, std::system_category());
             return s_->bytes[a];
+        }
+        if (code == memReadIoctl) {
+            auto i = s_->memory.find(uint32_t(a));
+            return i == s_->memory.end() ? 0x100 : i->second;
+        }
+        if (code == memWriteIoctl) {
+            s_->memory_writes.emplace_back(uint32_t(a), words[1]);
+            s_->memory[uint32_t(a)] = static_cast<uint8_t>(words[1]);
+            return 0;
         }
         if (code != ecWriteIoctl) throw std::runtime_error("Wrong IOCTL");
         if (s_->fail_write == a) throw std::system_error(ERROR_GEN_FAILURE, std::system_category());
@@ -1581,6 +1593,100 @@ void auto_boot(const std::filesystem::path& root) {
               !unlisted.presentation(true, false, 3).contains("acAutoBoot"),
           "a board that is not listed is not offered AC auto boot and never has the bit written");
 }
+// Advanced Optimus (optimus.h): the key, the display-mode byte and the GPU restart, at startup, on the check box and
+// after a resume, with the platform side injected.
+void advanced_optimus(const std::filesystem::path& root) {
+    using optimus_fixture::dpmf;
+    namespace o = mech::optimus;
+    auto memory = [](State& s, uint8_t mode, uint8_t vendor_low = 0xDE) {
+        s.memory = {{dpmf - 4, vendor_low}, {dpmf - 3, 0x10}, {dpmf - 2, 0x18}, {dpmf - 1, 0x2C}, {dpmf, mode}};
+    };
+    // B46B from the X6AR55xY profile for panel E509:0D5A.
+    auto expected = o::nbsi_table(
+        o::glob(o::key_text(o::key_name, o::payload({0x8086, 0x7D1C, 0x1D05, 0x5000}, {0x10DE, 0x2C18, 0x1D05, 0x6040},
+                                                    {0xE509, 0x0D5A}, uint16_t{0xB46B}))));
+    struct Run {
+        std::unique_ptr<Rig> rig;
+        optimus_fixture::Platform* platform;
+    };
+    auto run = [&](const char* name, std::optional<bool> setting, const std::function<void(State&)>& setup,
+                   const std::function<void(optimus_fixture::Platform&)>& adjust = {}) {
+        auto dir = root / name;
+        std::filesystem::create_directories(dir);
+        if (setting) write_json(dir / "settings.json", Json{{"advancedOptimus", *setting}}, false);
+        Run r{std::make_unique<Rig>(dir, false, nullptr, std::function<void(std::function<void()>)>{}, Lighting::Send{},
+                                    setup),
+              nullptr};
+        auto p = std::make_unique<optimus_fixture::Platform>();
+        if (adjust) adjust(*p);
+        r.platform = p.get();
+        r.rig->controller->optimus_platform(std::move(p));
+        r.rig->controller->start();
+        return r;
+    };
+    auto status = [](Controller& c) { return c.presentation(true, false, 0)["advanced"]["advancedOptimus"]; };
+
+    auto off = run("optimus-off", std::nullopt, [&](State& s) { memory(s, 3); });
+    auto& c = *off.rig->controller;
+    auto& s = *off.rig->state;
+    check(status(c)["available"] == true && status(c)["enabled"] == false && s.memory_writes.empty() &&
+              off.platform->key_writes == 0 && off.platform->restarts == 0 &&
+              status(c)["tested"].get<std::string>().starts_with("X6AR55xY"),
+          "qualifying tables offer Advanced Optimus, off by default, and startup writes nothing");
+    auto result = c.execute(AdvancedOptimusApply{true});
+    check(
+        result.code == 0 && s.memory[dpmf] == 4 && s.memory_writes.size() == 1 && off.platform->stored == expected &&
+            off.platform->restarts == 1 && read_json(root / "optimus-off" / "settings.json")["advancedOptimus"] == true,
+        "turning it on writes the key with the profile's firmware word, sets the byte to 4 and restarts the GPU once");
+    check(c.execute(AdvancedOptimusApply{true}).code == 0 && s.memory_writes.size() == 1 &&
+              off.platform->key_writes == 1 && off.platform->restarts == 1,
+          "turning it on again with both in place writes nothing and does not restart the GPU");
+    // A resume that reset the byte while the NVIDIA GPU drives the panel: the byte is restored, the GPU is not
+    // restarted (the fixture throws if it is).
+    s.memory[dpmf] = 3;
+    off.platform->on_nvidia = true;
+    c.execute(Resume{});
+    c.tick(GetTickCount64() + 7000);
+    check(s.memory[dpmf] == 4 && off.platform->restarts == 1 && !status(c)["note"].get<std::string>().empty(),
+          "after a resume the byte is set again, and the GPU restart waits while the NVIDIA GPU drives the panel");
+    check(c.presentation(true, false, 0)["backlight"]["percent"] == 100 && c.execute(BacklightApply{50}).code == 0 &&
+              off.platform->level == 400 && off.platform->source == 2 && c.execute(BacklightApply{5}).code == 1 &&
+              off.platform->level == 400,
+          "with the NVIDIA GPU on the panel the backlight slider shows and sets the EC level, never below 10%");
+    off.platform->on_nvidia = false;
+    check(c.presentation(true, false, 0)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
+          "with Intel on the panel there is no backlight slider");
+    check(c.execute(AdvancedOptimusApply{false}).code == 0 && off.platform->stored.empty() &&
+              read_json(root / "optimus-off" / "settings.json")["advancedOptimus"] == false &&
+              s.memory_writes.size() == 2,
+          "turning it off deletes the key and writes no memory");
+
+    auto on = run("optimus-start", true, [&](State& st) { memory(st, 3); });
+    check(on.rig->state->memory[dpmf] == 4 && on.platform->stored == expected && on.platform->restarts == 1,
+          "with the setting on, startup writes the key and the byte and restarts the GPU");
+    auto again = run(
+        "optimus-start", true, [&](State& st) { memory(st, 4); },
+        [&](optimus_fixture::Platform& p) { p.stored = expected; });
+    check(again.rig->state->memory_writes.empty() && again.platform->key_writes == 0 && again.platform->restarts == 0,
+          "a second start of the app in the same Windows session changes nothing");
+
+    auto strange = run("optimus-mode", true, [&](State& st) { memory(st, 2); });
+    check(strange.rig->state->memory_writes.empty() && strange.platform->restarts == 0 &&
+              !status(*strange.rig->controller)["note"].get<std::string>().empty(),
+          "a display-mode byte that is neither 3 nor 4 is left alone and reported");
+    auto vendor = run("optimus-vend", true, [&](State& st) { memory(st, 3, 0x86); });
+    check(vendor.rig->state->memory_writes.empty() && vendor.platform->key_writes == 0 &&
+              status(*vendor.rig->controller)["available"] == false &&
+              vendor.rig->controller->execute(AdvancedOptimusApply{true}).code == 1,
+          "without 10DE before the byte nothing is written; a stored setting keeps the box to turn it off");
+    auto hidden = run(
+        "optimus-hidden", std::nullopt, [&](State& st) { memory(st, 3); },
+        [](optimus_fixture::Platform& p) { p.acpi = optimus_fixture::tables(false); });
+    check(status(*hidden.rig->controller).is_null() &&
+              hidden.rig->controller->execute(AdvancedOptimusApply{true}).code == 1 &&
+              hidden.rig->state->memory_writes.empty(),
+          "without the display switch table the feature is hidden and refused");
+}
 void ec_bypass(const std::filesystem::path& root) {
     std::vector<std::string> logs;
     auto fresh = [](const std::function<void(State&)>& extra) {
@@ -2440,6 +2546,7 @@ int main(int argc, char** argv) {
         ec_bypass(root);
         charge_limit(root);
         auto_boot(root);
+        advanced_optimus(root);
         monitor(root);
         x6fr(root);
         waits(root);

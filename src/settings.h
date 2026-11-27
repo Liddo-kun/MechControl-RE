@@ -101,11 +101,12 @@ struct Settings {
     std::vector<std::optional<std::string>> names = {"Profile 1", "Profile 2", "Profile 3", "Profile 4", "Profile 5"};
 
     bool disable_dlppc = false;
-    bool gpu_keep_awake = false; // See GpuKeepAwake in gpu_keepawake.cpp.
-    int charge_limit = 100;      // Percent at which charging stops; 100 is no limit.
-    bool ac_auto_boot = false;   // Keeps the EC's AC auto boot bit set; see Controller::ensure_auto_boot.
-    bool update_check = true;    // The UI asks GitHub for the latest release once a day; see update.h.
-    bool vf_intro = true;        // The V/F Curve tab's intro card, until it is hidden.
+    bool gpu_keep_awake = false;   // See GpuKeepAwake in gpu_keepawake.cpp.
+    int charge_limit = 100;        // Percent at which charging stops; 100 is no limit.
+    bool ac_auto_boot = false;     // Keeps the EC's AC auto boot bit set; see Controller::ensure_auto_boot.
+    bool update_check = true;      // The UI asks GitHub for the latest release once a day; see update.h.
+    bool vf_intro = true;          // The V/F Curve tab's intro card, until it is hidden.
+    bool advanced_optimus = false; // Opt-in; see Controller::optimus_apply.
     ThermalState thermal;
 };
 #define MECH_JSON(Type)                 \
@@ -145,6 +146,7 @@ public:
     void set_ac_auto_boot(bool enabled);
     void set_update_check(bool enabled);
     void set_vf_intro(bool open);
+    void set_advanced_optimus(bool enabled);
     void rename(int slot, const std::string& name);
     void clear(int slot);
     bool exists(int slot) const;

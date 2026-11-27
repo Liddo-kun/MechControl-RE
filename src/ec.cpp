@@ -1,4 +1,5 @@
 #include "ec.h"
+#include "config_text.h"
 #include <system_error>
 #include <thread>
 #include <algorithm>
@@ -61,6 +62,17 @@ uint8_t EcTransport::read(int32_t address) { return static_cast<uint8_t>(retry(e
 void EcTransport::write(int32_t address, uint8_t value) {
     const int32_t input[]{address, value};
     retry(ecWriteIoctl, input);
+}
+uint8_t EcTransport::read_memory(uint32_t address) {
+    const int32_t input = std::bit_cast<int32_t>(address);
+    auto v = retry(memReadIoctl, {&input, 1});
+    if (v > 0xFF)
+        throw std::runtime_error("Memory read through the EC driver failed at " + config::hex_text(address, 8));
+    return static_cast<uint8_t>(v);
+}
+void EcTransport::write_memory(uint32_t address, uint8_t value) {
+    const int32_t input[]{std::bit_cast<int32_t>(address), value};
+    retry(memWriteIoctl, input); // The driver reports success whatever happens; the caller reads back.
 }
 uint32_t EcTransport::spec(int index) {
     const int32_t input = std::bit_cast<int32_t>(0xBBu | (static_cast<uint32_t>(index) << 8));
@@ -134,6 +146,22 @@ void WriteGuard::apply(std::span<const EcWrite> writes) {
         else
             bitfield(w.address, w.mask, w.value);
     }
+}
+bool WriteGuard::display_mode(uint32_t dpmf) {
+    if (read_only_) throw std::runtime_error("EC diagnostic session is read-only");
+    if (dpmf < 4) throw std::runtime_error("Display-mode byte address out of range");
+    if (ec_.read_memory(dpmf - 4) != 0xDE || ec_.read_memory(dpmf - 3) != 0x10)
+        throw std::runtime_error("No NVIDIA vendor ID before the display-mode byte at " + config::hex_text(dpmf, 8) +
+                                 "; nothing written");
+    auto mode = ec_.read_memory(dpmf);
+    if (mode == 4) return false;
+    if (mode != 3)
+        throw std::runtime_error("Display-mode byte reads " + std::to_string(mode) +
+                                 ", not 3 (hybrid); nothing written");
+    ec_.write_memory(dpmf, 4);
+    if (auto now = ec_.read_memory(dpmf); now != 4)
+        throw std::runtime_error("Display-mode byte reads " + std::to_string(now) + " after writing 4");
+    return true;
 }
 config::Limit control_limit(const config::MachineProfile& p, const std::string& key) {
     if (auto i = p.limits.find(key); i != p.limits.end()) return i->second;

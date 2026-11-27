@@ -40,6 +40,12 @@ struct EcBypass {
     std::string value;
     std::vector<std::pair<EcVersion, EcVersion>> ec_versions; // Inclusive ranges from "M.m" or "M.m-M.m".
 };
+// Advanced Optimus (optimus.h) is offered wherever the live ACPI tables qualify; this only records model knowledge.
+struct AdvancedOptimus {
+    std::string tested; // Where and how it was tested on this model; empty when untested.
+    // Panel firmware revisions known for the G-SYNC key, by EDID manufacturer and product words ("E509:0D5A").
+    std::map<std::string, std::string> panel_firmware;
+};
 struct FanTable {
     std::string format = "RamFan1", cpu_up, cpu_down, cpu_duty, gpu_up, gpu_down, gpu_duty;
     int entries = 16, active = 10, padding_temp = 255;
@@ -61,6 +67,7 @@ struct MachineProfile {
     std::optional<std::map<std::string, Mode>> modes;
     std::optional<std::vector<std::string>> mode_presets; // EC presets extraction may expose; absent keeps all three.
     std::optional<EcBypass> ec_bypass;
+    std::optional<AdvancedOptimus> advanced_optimus;
     // The EC clears 0x741 bit 2 once it has accepted activation. Firmware that gives the bit another use is told
     // to activate with bit 0 alone.
     bool activation_ack = true;
@@ -86,6 +93,7 @@ void from_json(const Json&, Logo&);
 void from_json(const Json&, Mode&);
 void from_json(const Json&, EcBypass&);
 void from_json(const Json&, FanTable&);
+void from_json(const Json&, AdvancedOptimus&);
 void from_json(const Json&, MachineProfile&);
 MachineProfile load_machine(const std::filesystem::path& path);
 void apply_universal_defaults(MachineProfile&);

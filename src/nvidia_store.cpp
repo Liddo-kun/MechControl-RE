@@ -114,6 +114,60 @@ int Store::adapter_power_state() {
     }
     return state;
 }
+// The first NVIDIA adapter, as device() finds it; f gets its device set and entry.
+template <class F> static bool first_nvidia(F f) {
+    return adapters([&](HDEVINFO set, SP_DEVINFO_DATA info, const std::wstring& hw) {
+        if (_wcsnicmp(hw.c_str(), L"PCI\\VEN_10DE&", 13) != 0) return false;
+        f(set, info, hw);
+        return true;
+    });
+}
+std::optional<Store::Adapter> Store::adapter() {
+    std::optional<Adapter> a;
+    try {
+        first_nvidia([&](HDEVINFO set, SP_DEVINFO_DATA info, const std::wstring& hw) {
+            wchar_t instance_id[512]{};
+            if (SetupDiGetDeviceInstanceIdW(set, &info, instance_id, 512, nullptr)) a = Adapter{hw, instance_id};
+        });
+    } catch (const std::system_error&) {
+    }
+    return a;
+}
+static HKEY nvidia_driver_key(REGSAM access) {
+    HKEY key = nullptr;
+    bool found = first_nvidia([&](HDEVINFO set, SP_DEVINFO_DATA info, const std::wstring&) {
+        auto k = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0, DIREG_DRV, access);
+        if (k == INVALID_HANDLE_VALUE)
+            throw std::system_error(GetLastError(), std::system_category(), "NVIDIA driver key");
+        key = k;
+    });
+    if (!found) throw std::runtime_error("No NVIDIA display adapter");
+    return key;
+}
+static constexpr wchar_t nbsi_value[] = L"RMemNBSItable";
+Bytes Store::nbsi_table() {
+    HKEY key = nvidia_driver_key(KEY_READ);
+    DWORD type = 0, size = 0;
+    auto status = RegQueryValueExW(key, nbsi_value, nullptr, &type, nullptr, &size);
+    Bytes value(size);
+    if (status == ERROR_SUCCESS) status = RegQueryValueExW(key, nbsi_value, nullptr, &type, value.data(), &size);
+    RegCloseKey(key);
+    if (status == ERROR_FILE_NOT_FOUND) return {};
+    wincheck(status);
+    value.resize(size);
+    if (type != REG_BINARY) throw std::runtime_error("RMemNBSItable is not a binary value; remove it by hand");
+    return value;
+}
+void Store::set_nbsi_table(const Bytes& table) {
+    HKEY key = nvidia_driver_key(KEY_READ | KEY_WRITE);
+    auto status = table.empty() ? RegDeleteValueW(key, nbsi_value)
+                                : RegSetValueExW(key, nbsi_value, 0, REG_BINARY, table.data(), DWORD(table.size()));
+    if (status == ERROR_FILE_NOT_FOUND && table.empty()) status = ERROR_SUCCESS;
+    if (status == ERROR_SUCCESS) status = RegFlushKey(key);
+    RegCloseKey(key);
+    wincheck(status);
+    if (nbsi_table() != table) throw std::runtime_error("RMemNBSItable registry readback failed");
+}
 std::filesystem::path Store::recovery_path() {
     PWSTR p = nullptr;
     auto hr = SHGetKnownFolderPath(FOLDERID_ProgramData, 0, nullptr, &p);

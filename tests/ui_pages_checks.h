@@ -151,6 +151,14 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
               text(get(voltageOffsetId + 1000)) == L"-48 mV",
           "an offered voltage offset shows the BIOS's request and range");
     capture(L"power-voltage");
+    // Advanced Optimus as the controller presents it on a qualifying BIOS, with the NVIDIA GPU on the panel.
+    offered["advancedOptimus"] = {
+        {"available", true}, {"reason", ""}, {"enabled", true}, {"tested", "X6AR55xY"}, {"note", ""}};
+    presentation(Json{{"advanced", offered}, {"backlight", {{"percent", 60}}}}, false);
+    check(IsWindowVisible(get(optimusId)) && checked(optimusId) && IsWindowVisible(get(backlightId)) &&
+              number(backlightId) == 60 && text(get(backlightId + 1000)) == L"60 %",
+          "Advanced Optimus shows its check box and, with the NVIDIA GPU on the panel, the backlight slider");
+    capture(L"power-optimus");
     bottom(false);
     SendMessageW(get(coolerFlagId), BM_SETCHECK, BST_CHECKED, 0);
     command(coolerFlagId, BN_CLICKED);

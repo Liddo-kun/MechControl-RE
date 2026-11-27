@@ -1,0 +1,73 @@
+#pragma once
+#include "optimus.h"
+
+// Synthetic ACPI tables in the shape of an X6AR55xY BIOS in hybrid mode (not OEM AML): the DSDT declares the
+// memory methods and DPMF at TPNB + 0x35, the SSDT the display switch's methods.
+namespace optimus_fixture {
+using mech::optimus::Bytes;
+inline constexpr uint32_t region = 0x61C9B000, dpmf = region + 0x35;
+inline Bytes header(const char* signature, const char* id) {
+    Bytes t(36, 0);
+    std::copy_n(signature, 4, t.begin());
+    std::copy_n(id, 8, t.begin() + 16);
+    return t;
+}
+inline void method(Bytes& t, const char* name) {
+    t.insert(t.end(), {0x14, 0x06});
+    t.insert(t.end(), name, name + 4);
+    t.push_back(0x01);
+    t.insert(t.end(), {0x70, 0x00, 0x60}); // Store (0, Local0), as filler the parser must skip
+}
+inline mech::optimus::Tables tables(bool switching = true, bool memory = true, uint8_t space = 0) {
+    mech::optimus::Tables t;
+    t.dsdt = header("DSDT", "FIXTURE ");
+    if (memory) {
+        method(t.dsdt, "MMRB");
+        method(t.dsdt, "MMWB");
+    }
+    auto& d = t.dsdt;
+    d.insert(d.end(), {0x08, 'T', 'P', 'N', 'B', 0x0C}); // Name (TPNB, 0x61C9B000)
+    for (int i = 0; i < 4; ++i) d.push_back(uint8_t(region >> (8 * i)));
+    d.insert(d.end(), {0x08, 'T', 'P', 'N', 'L', 0x0A, 0x59}); // Name (TPNL, 0x59)
+    d.insert(d.end(),
+             {0x5B, 0x80, 'T', 'P', 'N', 'V', space, 'T', 'P', 'N', 'B', 'T', 'P', 'N', 'L'}); // OperationRegion
+    // Field (TPNV, ByteAcc) { Offset (0x31), VEND, 16, Offset (0x35), DPMF, 8 }
+    d.insert(d.end(), {0x5B, 0x81, 0x15, 'T',  'P',  'N',  'V', 0x01, 0x00, 0x48, 0x18, 'V',
+                       'E',  'N',  'D',  0x10, 0x00, 0x10, 'D', 'P',  'M',  'F',  0x08});
+    auto ssdt = header("SSDT", "NvDDSN20");
+    if (switching)
+        for (auto name : {"MXDS", "MXDM", "MXID"}) method(ssdt, name);
+    t.ssdts = {header("SSDT", "Cpu0Ist "), ssdt};
+    return t;
+}
+struct Platform : mech::optimus::Platform {
+    mech::optimus::Tables acpi = optimus_fixture::tables();
+    std::optional<mech::optimus::Ids> host = mech::optimus::Ids{0x8086, 0x7D1C, 0x1D05, 0x5000},
+                                      adapter = mech::optimus::Ids{0x10DE, 0x2C18, 0x1D05, 0x6040};
+    std::optional<mech::optimus::Panel> screen = mech::optimus::Panel{0xE509, 0x0D5A};
+    std::optional<bool> on_nvidia = false;
+    Bytes stored;
+    int key_writes = 0, restarts = 0;
+    std::optional<int> level = 800;
+    int source = 0;
+    mech::optimus::Tables tables() override { return acpi; }
+    std::optional<mech::optimus::Ids> host_bridge() override { return host; }
+    std::optional<mech::optimus::Ids> gpu() override { return adapter; }
+    std::optional<mech::optimus::Panel> panel() override { return screen; }
+    std::optional<bool> panel_on_nvidia() override { return on_nvidia; }
+    Bytes key() override { return stored; }
+    void set_key(const Bytes& b) override {
+        ++key_writes;
+        stored = b;
+    }
+    void restart_gpu() override {
+        if (on_nvidia != false) throw std::runtime_error("Fixture GPU restarted while the NVIDIA GPU drives the panel");
+        ++restarts;
+    }
+    std::optional<int> brightness() override { return level; }
+    void set_brightness(int value) override {
+        level = value / 4 * 4;
+        source = 2;
+    }
+};
+}

@@ -83,6 +83,8 @@ enum Id {
     voltageOffsetId,
     voltageApplyId,
     gpuTargetId,
+    optimusId,
+    backlightId,
     boostId = 300,
     switchId,
     switchMsId,
@@ -702,6 +704,8 @@ private:
         slider(0, voltageOffsetId, L"CPU core voltage offset", 0, 1, 0);
         button(0, voltageApplyId, L"Apply offset");
         check(0, coolerFlagId, L"Tell the EC a liquid cooler is connected");
+        check(0, optimusId, L"Advanced Optimus and G-SYNC (hidden display switch)");
+        slider(0, backlightId, L"Screen backlight (NVIDIA side)", 10, 100, 100);
         tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr,
                                    instance_, nullptr);
@@ -1083,6 +1087,17 @@ private:
             note(
                 L"Switches the EC to its liquid-cooler fan and GPU tables and changes some hardware signals whose purpose is unknown. Does not lift custom or adapter limits.",
                 muted, ref(2));
+        // Only where the BIOS's tables qualify, or while the setting is on so that it can be turned off.
+        bool optimus = expanded && advanced.value("advancedOptimus", Json()).is_object();
+        if (optimus) s.y += ref(8);
+        s.check(optimusId, optimus, font_);
+        if (optimus) {
+            note(
+                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, with G-SYNC on the NVIDIA side, where the BIOS hides this. At every start MechControl sets a BIOS byte in memory and restarts the GPU while Intel drives the screen, and it stores a G-SYNC key in the NVIDIA driver's registry key. Not supported by the laptop maker: switching back to Intel can freeze the picture until Win+Ctrl+Shift+B, and the brightness keys do nothing on the NVIDIA side.",
+                muted, ref(2));
+            note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
+        }
+        s.slide(backlightId, s.columns({backlightId}, L"100 %"), optimus && backlightShown_);
         if (expanded) s.close();
         int liveTop = -1;
         if (nvidia) {
@@ -2020,8 +2035,8 @@ private:
     // Power, voltage offset, GPU temperature target, fan switch, failsafe trigger, lighting brightness and cooler
     // duty values are slider positions; the other sliders have an edit box.
     static bool positional(int id) {
-        return (id >= pl1Id && id <= inputId) || id == voltageOffsetId || id == gpuTargetId || id == switchMsId ||
-               id == thresholdId || id == coolerFanId || id == coolerPumpId ||
+        return (id >= pl1Id && id <= inputId) || id == voltageOffsetId || id == gpuTargetId || id == backlightId ||
+               id == switchMsId || id == thresholdId || id == coolerFanId || id == coolerPumpId ||
                (id >= zoneBaseId && id < zoneBaseId + 48 && (id - zoneBaseId) % 16 == 4);
     }
     // A lighting zone's R, G and B boxes. Unless strict, an invalid box keeps its last valid value.
@@ -2084,7 +2099,7 @@ private:
         if (id >= pl1Id && id <= dbId) return std::to_wstring(v) + L" W";
         if (id == switchMsId) return std::to_wstring(v * 100) + L" ms";
         if (id == voltageOffsetId) return std::to_wstring(-v) + L" mV"; // The position is millivolts below stock.
-        if ((id >= zoneBaseId && id < zoneBaseId + 48) || id == coolerFanId || id == coolerPumpId)
+        if ((id >= zoneBaseId && id < zoneBaseId + 48) || id == coolerFanId || id == coolerPumpId || id == backlightId)
             return std::to_wstring(v) + L" %";
         return std::to_wstring(v);
     }
@@ -2367,6 +2382,18 @@ private:
             break;
         }
         case dlppcId: request(DlppcApply{checked(id)}); break;
+        case optimusId: {
+            bool on = checked(id);
+            updating_ = true;
+            SendMessageW(get(id), BM_SETCHECK, on ? BST_UNCHECKED : BST_CHECKED, 0);
+            updating_ = false; // The result rebinds it.
+            if (!on ||
+                confirm(
+                    L"Turn on Advanced Optimus and G-SYNC?\n\nMechControl writes a BIOS byte in memory at every start and after sleep, restarts the GPU while Intel drives the screen (the screen may blink and GPU applications may close), and stores a G-SYNC key in the NVIDIA driver's registry key. Nothing is flashed. Turning it off removes the key; the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel can freeze the picture until Win+Ctrl+Shift+B. Do not restart the GPU yourself while the NVIDIA GPU drives the screen: the screen stays black until Windows restarts.",
+                    L"Advanced Optimus"))
+                request(AdvancedOptimusApply{on});
+            break;
+        }
         case checkNowId: checkUpdates(true); break;
         case githubId: openUnelevated(githubUrl); break;
         case discordId: openUnelevated(discordUrl); break;
@@ -2714,6 +2741,26 @@ private:
             if (offset.value("available", false))
                 value(voltageOffsetId, offset.value("millivolts", 0), 0, offset.value("max", 0));
             voltageText_ = w(offset.value("note", std::string{}));
+            auto optimus = advanced.value("advancedOptimus", Json());
+            if (optimus.is_object()) {
+                bool available = optimus.value("available", false), on = optimus.value("enabled", false);
+                checked(optimusId, on);
+                enable(optimusId, available || on);
+                auto tested = w(optimus.value("tested", std::string{})), note = w(optimus.value("note", std::string{}));
+                optimusError_ = !available || !note.empty();
+                optimusText_ = !available        ? L"Unavailable: " + w(optimus.value("reason", std::string{})) + L"."
+                               : !note.empty()   ? note
+                               : !tested.empty() ? L"Tested on " + tested + L"."
+                                                 : std::wstring(L"Not tested on this model.");
+            }
+            // The EC backlight, while the NVIDIA GPU drives the screen under Advanced Optimus.
+            auto light = state_.value("backlight", Json());
+            bool shown = light.is_object() && light.contains("percent");
+            if (shown) value(backlightId, std::clamp(light["percent"].get<int>(), 10, 100), 10, 100);
+            if (shown != backlightShown_) {
+                backlightShown_ = shown;
+                layoutPage(pages_[0]);
+            }
             // The status line only explains an automatic turn-off or a failure to clear.
             bypassText_ = clearing || (!active && status != L"Off (turned off)") ? status : L"";
             bypassError_ = clearing;
@@ -3686,7 +3733,13 @@ private:
         case WM_HSCROLL:
             if (!updating_ && lp) {
                 int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
-                if (id >= 200 && id < 1000) {
+                if (id == backlightId) { // Applies when the thumb is let go, like Windows' own slider.
+                    int percent = int(SendMessageW(reinterpret_cast<HWND>(lp), TBM_GETPOS, 0, 0));
+                    updating_ = true;
+                    set(id + 1000, display(id, percent));
+                    updating_ = false;
+                    if (LOWORD(wp) == TB_ENDTRACK) request(BacklightApply{percent});
+                } else if (id >= 200 && id < 1000) {
                     updating_ = true;
                     set(id + 1000, display(id, int(SendMessageW(reinterpret_cast<HWND>(lp), TBM_GETPOS, 0, 0))));
                     updating_ = false;
@@ -3789,6 +3842,8 @@ private:
     std::map<int, int> detectedMa_;
     std::wstring cpuNote_, cpuPreset_, powerHint_, liveReason_, powerKey_, dlppcTip_, bypassText_, voltageText_;
     bool bypassError_ = false; // The bypass status reports a failure to clear.
+    std::wstring optimusText_; // Advanced Optimus: why it is unavailable, the last outcome or where it was tested.
+    bool optimusError_ = false, backlightShown_ = false;
     bool advanced_ = false;
     std::map<int, Support> support_;
     std::set<int> primary_;

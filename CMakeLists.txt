@@ -27,7 +27,7 @@ target_link_libraries(configuration PUBLIC nlohmann_json::nlohmann_json PRIVATE 
 add_library(ec STATIC src/ec.cpp src/ec_session.cpp src/thermal.cpp src/controller.cpp
   src/controller_status.cpp src/controller_gpu.cpp src/cli_commands.cpp src/nvidia_bios.cpp src/nvidia_api.cpp
   src/nvidia_store.cpp src/nvidia_power.cpp src/vf_curve.cpp src/vf_model.cpp src/vf_tuner.cpp src/controller_vf.cpp
-  src/peripherals.cpp src/cooler.cpp)
+  src/peripherals.cpp src/cooler.cpp src/optimus.cpp src/controller_optimus.cpp)
 target_include_directories(ec PUBLIC src)
 target_link_libraries(ec PUBLIC configuration PRIVATE setupapi cfgmgr32 shell32 advapi32 hid windowsapp user32)
 

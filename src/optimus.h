@@ -1,0 +1,80 @@
+#pragma once
+#include "config_json.h"
+#include <memory>
+#include <span>
+#include <string_view>
+
+// Advanced Optimus on boards whose BIOS hides its Dynamic display mode (re/notes/advanced_optimus.md). The BIOS loads the
+// display switch's ACPI table in hybrid mode but leaves its mode byte DPMF at 3, so the NVIDIA driver offers no live
+// switch. With DPMF at 4 when the driver starts, it does. The byte is in system memory, reset by the BIOS at every
+// Windows start, and reachable through the Uniwill driver's memory calls (WriteGuard::display_mode).
+// G-SYNC needs a "GSync Ready Platform" key naming the host bridge, GPU and panel, which these BIOSes lack. The key
+// is not a signature: its IDs are hidden by a cipher seeded from a name. The NVIDIA driver reads the registry value
+// RMemNBSItable in its key before it asks the BIOS, so the key built here goes there.
+namespace mech {
+class EcTransport;
+}
+namespace mech::optimus {
+using Bytes = std::vector<uint8_t>;
+struct Tables {
+    Bytes dsdt;
+    std::vector<Bytes> ssdts;
+};
+// What the live ACPI tables say. dpmf is the physical address of the BIOS's display-mode byte.
+struct Capability {
+    std::string switching;        // OEM table ID of the loaded SSDT with MXDM, MXDS and MXID; empty when none
+    bool memory_calls = false;    // The DSDT has INOU's MMRB and MMWB, which the Uniwill driver's memory calls run
+    std::optional<uint32_t> dpmf; // A byte field in a SystemMemory region below 4 GB
+    std::string reason;           // Why the feature is not offered; empty when the tables qualify
+};
+Capability inspect(const Tables&);
+bool has_method(std::span<const uint8_t> table, std::string_view name);
+// The NVIDIA vendor ID (VEND, 10DE little-endian) sits four bytes before DPMF in the BIOS's NVIDIA area.
+inline constexpr int vend_offset = -4;
+inline constexpr uint8_t hybrid = 3, dynamic = 4; // DPMF values
+
+struct Ids {
+    uint16_t vendor = 0, device = 0, subsystem_vendor = 0, subsystem = 0;
+    bool operator==(const Ids&) const = default;
+};
+// The IDs in a PCI hardware ID, "PCI\VEN_8086&DEV_7D1C&SUBSYS_50001D05...".
+std::optional<Ids> parse_pci(std::wstring_view hardware_id);
+// The panel's EDID manufacturer and product words, bytes 8-9 and 10-11 read little-endian, as Windows reports them.
+struct Panel {
+    uint16_t manufacturer = 0, product = 0;
+    bool operator==(const Panel&) const = default;
+};
+// The 2022 key: host bridge, GPU, panel and the panel firmware revision the driver compares with DPCD 0x40A-0x40B,
+// or "XXXX" for none. The driver only reports a firmware mismatch.
+std::string payload(const Ids& host, const Ids& gpu, const Panel&, std::optional<uint16_t> firmware);
+// The key text for a 20-character name and a 44-character payload. The name seeds the cipher; the driver does not
+// check it.
+std::string key_text(std::string_view name, std::string_view payload);
+inline constexpr std::string_view key_name = "MECHCONTROLGSYNCXKEY";
+Bytes glob(std::string_view text);   // FNV-1a 64 hash, "KV", size, version 1, text
+Bytes nbsi_table(const Bytes& glob); // The RMemNBSItable value: an NBSI directory holding the one glob
+std::string hex4(uint16_t);          // "0D5A"
+std::optional<uint16_t> parse_hex4(std::string_view);
+
+// The Windows side, injected by the checks.
+class Platform {
+public:
+    virtual ~Platform() = default;
+    virtual Tables tables() = 0;
+    virtual std::optional<Ids> host_bridge() = 0;      // PCI 00:00.0
+    virtual std::optional<Ids> gpu() = 0;              // The NVIDIA display adapter
+    virtual std::optional<Panel> panel() = 0;          // The internal panel
+    virtual std::optional<bool> panel_on_nvidia() = 0; // Empty when no active display shows the internal panel
+    virtual Bytes key() = 0;                           // RMemNBSItable; empty when absent
+    virtual void set_key(const Bytes&) = 0;            // Empty deletes the value
+    virtual void restart_gpu() = 0;
+    // The BIOS's EC backlight method (WMI class NvWmiBrightness, ACPI AWMI.WMAA in the switching table). Level is
+    // the EC's BLLV times 4, 0-800. Source 2 hands the backlight to the EC (BLSC).
+    virtual std::optional<int> brightness() = 0; // Empty when the method is not there
+    virtual void set_brightness(int level) = 0;
+};
+std::unique_ptr<Platform> windows_platform();
+// The diagnostic report's section: what the check sees, the bytes around DPMF, the IDs, whether the key is in place
+// and the backlight level. Reads only.
+config::Json diagnostic(EcTransport&, Platform&);
+}

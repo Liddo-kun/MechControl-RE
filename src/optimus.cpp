@@ -1,0 +1,552 @@
+#include "optimus.h"
+#include "nvidia.h"
+#include "ec.h"
+#include "config_text.h"
+#include <windows.h>
+#include <setupapi.h>
+#include <cfgmgr32.h>
+#include <devpkey.h>
+#include <wbemidl.h>
+#include <wrl/client.h>
+#include <winrt/base.h>
+#include <algorithm>
+#include <charconv>
+#include <system_error>
+#include <variant>
+
+namespace mech::optimus {
+namespace {
+// Just enough AML to find a named field, its region and the region's base: the parse find_dpmf.py does.
+class Aml {
+public:
+    explicit Aml(std::span<const uint8_t> b) : b_(b) {}
+    uint8_t at(size_t i) const {
+        if (i >= b_.size()) throw std::out_of_range("AML read past the table");
+        return b_[i];
+    }
+    size_t size() const { return b_.size(); }
+    std::pair<size_t, size_t> length(size_t i) const { // PkgLength: the value and the index after it
+        auto lead = at(i);
+        int n = lead >> 6;
+        if (!n) return {lead & 0x3Fu, i + 1};
+        size_t v = lead & 0x0Fu;
+        for (int j = 0; j < n; ++j) v |= size_t(at(i + 1 + j)) << (4 + 8 * j);
+        return {v, i + 1 + n};
+    }
+    std::pair<std::string, size_t> name(size_t i) const { // NameString, segments joined with '.'
+        std::string s;
+        while (at(i) == 0x5C || at(i) == 0x5E) s += char(at(i++));
+        if (at(i) == 0) return {s, i + 1};
+        size_t segments = 1;
+        if (at(i) == 0x2E) {
+            segments = 2;
+            ++i;
+        } else if (at(i) == 0x2F) {
+            segments = at(i + 1);
+            i += 2;
+        }
+        for (size_t k = 0; k < segments; ++k) {
+            if (k) s += '.';
+            for (size_t c = 0; c < 4; ++c) s += char(at(i + 4 * k + c));
+        }
+        return {s, i + 4 * segments};
+    }
+    std::optional<std::pair<uint64_t, size_t>> integer(size_t i) const {
+        auto op = at(i);
+        if (op == 0x00 || op == 0x01) return std::pair<uint64_t, size_t>{op, i + 1};
+        if (op == 0xFF) return std::pair<uint64_t, size_t>{~0ull, i + 1};
+        int n = op == 0x0A ? 1 : op == 0x0B ? 2 : op == 0x0C ? 4 : op == 0x0E ? 8 : 0;
+        if (!n) return {};
+        uint64_t v = 0;
+        for (int k = 0; k < n; ++k) v |= uint64_t(at(i + 1 + k)) << (8 * k);
+        return std::pair<uint64_t, size_t>{v, i + 1 + n};
+    }
+    // Every offset at or after the table header where the bytes start.
+    template <class F> void each(std::initializer_list<uint8_t> bytes, F f) const {
+        for (size_t i = 36; i + bytes.size() <= b_.size(); ++i)
+            if (std::equal(bytes.begin(), bytes.end(), b_.begin() + i)) try {
+                    f(i);
+                } catch (const std::exception&) {
+                    // Opcode bytes inside data; keep looking.
+                }
+    }
+
+private:
+    std::span<const uint8_t> b_;
+};
+std::string segment(const std::string& path) {
+    auto s = path.substr(path.rfind('.') == std::string::npos ? 0 : path.rfind('.') + 1);
+    s.erase(0, s.find_first_not_of("\\^"));
+    return s;
+}
+struct FieldUnit {
+    std::string region;
+    size_t bit, width;
+};
+std::vector<FieldUnit> fields(const Bytes& table, std::string_view want) {
+    Aml a(table);
+    std::vector<FieldUnit> found;
+    a.each({0x5B, 0x81}, [&](size_t i) {
+        auto [length, p] = a.length(i + 2);
+        size_t end = i + 2 + length, bit = 0;
+        auto [region, q] = a.name(p);
+        p = q + 1; // field flags
+        while (p < end) {
+            auto c = a.at(p);
+            if (c == 0x00) { // ReservedField
+                auto [n, next] = a.length(p + 1);
+                bit += n;
+                p = next;
+            } else if (c == 0x01) // AccessField
+                p += 3;
+            else if (c == 0x03) // ExtendedAccessField
+                p += 4;
+            else if (c == 0x02) // ConnectField
+                throw std::runtime_error("ConnectField");
+            else {
+                std::string name;
+                for (size_t k = 0; k < 4; ++k) name += char(a.at(p + k));
+                auto [n, next] = a.length(p + 4);
+                if (name == want) found.push_back({region, bit, n});
+                bit += n;
+                p = next;
+            }
+        }
+    });
+    return found;
+}
+struct Region {
+    uint8_t space;
+    std::variant<uint64_t, std::string> base, length;
+};
+std::optional<Region> region(const std::vector<const Bytes*>& tables, const std::string& name) {
+    auto want = segment(name);
+    for (auto* t : tables) {
+        Aml a(*t);
+        std::optional<Region> r;
+        a.each({0x5B, 0x80}, [&](size_t i) {
+            if (r) return;
+            auto [n, p] = a.name(i + 2);
+            if (segment(n) != want) return;
+            Region found{a.at(p), uint64_t{}, uint64_t{}};
+            ++p;
+            for (auto* term : {&found.base, &found.length})
+                if (auto v = a.integer(p)) {
+                    *term = v->first;
+                    p = v->second;
+                } else {
+                    auto [ref, next] = a.name(p);
+                    *term = ref;
+                    p = next;
+                }
+            r = found;
+        });
+        if (r) return r;
+    }
+    return {};
+}
+std::optional<uint64_t> resolve(const std::vector<const Bytes*>& tables, const std::variant<uint64_t, std::string>& v) {
+    if (auto n = std::get_if<uint64_t>(&v)) return *n;
+    auto want = segment(std::get<std::string>(v));
+    if (want.size() != 4) return {};
+    for (auto* t : tables) {
+        Aml a(*t);
+        std::optional<uint64_t> found;
+        a.each({0x08, uint8_t(want[0]), uint8_t(want[1]), uint8_t(want[2]), uint8_t(want[3])}, [&](size_t i) {
+            if (auto n = a.integer(i + 5); n && !found) found = n->first;
+        });
+        if (found) return found;
+    }
+    return {};
+}
+std::string table_id(const Bytes& t) {
+    std::string s(t.begin() + 16, t.begin() + 24);
+    s.erase(s.find_last_not_of(std::string(" \0", 2)) + 1);
+    return s;
+}
+}
+bool has_method(std::span<const uint8_t> table, std::string_view name) {
+    Aml a(table);
+    bool found = false;
+    a.each({0x14}, [&](size_t i) {
+        if (found) return;
+        auto [length, p] = a.length(i + 1);
+        (void)length;
+        found = segment(a.name(p).first) == name;
+    });
+    return found;
+}
+Capability inspect(const Tables& t) {
+    Capability c;
+    for (auto& s : t.ssdts)
+        if (s.size() >= 36 && has_method(s, "MXDM") && has_method(s, "MXDS") && has_method(s, "MXID")) {
+            c.switching = table_id(s);
+            break;
+        }
+    c.memory_calls = has_method(t.dsdt, "MMRB") && has_method(t.dsdt, "MMWB");
+    std::vector<const Bytes*> all{&t.dsdt};
+    for (auto& s : t.ssdts) all.push_back(&s);
+    for (auto* table : all) {
+        for (auto& f : fields(*table, "DPMF")) {
+            auto r = region(all, f.region);
+            if (!r || r->space != 0 || f.bit % 8 || f.width != 8) continue; // Not a byte in SystemMemory
+            auto base = resolve(all, r->base), length = resolve(all, r->length);
+            if (!base || !length || f.bit / 8 >= *length || *base + f.bit / 8 > 0xFFFFFFFFull || *base + f.bit / 8 < 4)
+                continue;
+            c.dpmf = uint32_t(*base + f.bit / 8);
+            break;
+        }
+        if (c.dpmf) break;
+    }
+    c.reason = c.switching.empty() ? "the BIOS has not loaded its display switch table (methods MXDM, MXDS and MXID); "
+                                     "it does in its hybrid display mode"
+               : !c.memory_calls   ? "the BIOS has no memory methods (INOU.MMRB and MMWB) for the Uniwill driver"
+               : !c.dpmf           ? "the ACPI tables have no display-mode byte (DPMF) in system memory"
+                                   : "";
+    return c;
+}
+std::optional<Ids> parse_pci(std::wstring_view id) {
+    std::string s = config::utf8(id);
+    for (char& ch : s) ch = char(toupper(static_cast<unsigned char>(ch)));
+    auto field = [&](std::string_view key, size_t digits) -> std::optional<uint32_t> {
+        auto i = s.find(key);
+        if (i == std::string::npos || i + key.size() + digits > s.size()) return {};
+        uint32_t v = 0;
+        auto begin = s.data() + i + key.size();
+        auto [end, error] = std::from_chars(begin, begin + digits, v, 16);
+        if (error != std::errc{} || end != begin + digits) return {};
+        return v;
+    };
+    if (!s.starts_with("PCI\\")) return {};
+    auto vendor = field("VEN_", 4), device = field("DEV_", 4), subsys = field("SUBSYS_", 8);
+    if (!vendor || !device || !subsys) return {};
+    return Ids{uint16_t(*vendor), uint16_t(*device), uint16_t(*subsys & 0xFFFF), uint16_t(*subsys >> 16)};
+}
+std::string hex4(uint16_t v) {
+    char text[8];
+    snprintf(text, sizeof text, "%04X", unsigned(v));
+    return text;
+}
+std::optional<uint16_t> parse_hex4(std::string_view s) {
+    uint16_t v = 0;
+    auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), v, 16);
+    if (s.size() != 4 || error != std::errc{} || end != s.data() + s.size()) return {};
+    return v;
+}
+std::string payload(const Ids& host, const Ids& gpu, const Panel& panel, std::optional<uint16_t> firmware) {
+    std::string s;
+    for (auto* ids : {&host, &gpu})
+        for (auto v : {ids->vendor, ids->device, ids->subsystem_vendor, ids->subsystem}) s += hex4(v);
+    return s + hex4(panel.manufacturer) + hex4(panel.product) + (firmware ? hex4(*firmware) : "XXXX");
+}
+// The driver's 2022 "GSync Ready Platform" template (nvlddmkm.sys 621.24, status 0xA) and its payload cipher.
+std::string key_text(std::string_view name, std::string_view plain) {
+    constexpr std::string_view prefix = "952468287716", product = "GSync Ready Platform", year = "2022",
+                               suffix = "529314921961";
+    if (name.size() != 20 || plain.size() != 44) throw std::invalid_argument("G-SYNC key name or payload size");
+    std::string head =
+        std::string(prefix) + "Genuine NVIDIA Certified " + std::string(product) + " for " + std::string(name) + " - ";
+    unsigned sum = 0;
+    for (char c : name) sum += uint8_t(c);
+    sum &= 0xFF;
+    unsigned key = sum % 63, step = sum / unsigned(name.size());
+    std::string cipher;
+    for (size_t i = 0; i < plain.size(); ++i) {
+        cipher += char((((uint8_t(plain[i]) - 0x20) ^ key) + 0x20) & 0xFF);
+        key = (key + step) % 63;
+        step = (step + unsigned(head.size() + i)) & 0xFF;
+    }
+    return head + cipher + " - Copyright " + std::string(year) + " NVIDIA Corporation All Rights Reserved-" +
+           std::string(suffix) + "(R)";
+}
+static void put_le(Bytes& b, uint64_t v, int n) {
+    for (int i = 0; i < n; ++i) b.push_back(uint8_t(v >> (8 * i)));
+}
+Bytes glob(std::string_view text) {
+    Bytes body{'K', 'V'};
+    put_le(body, 16 + text.size(), 4);
+    put_le(body, 1, 2);
+    body.insert(body.end(), text.begin(), text.end());
+    uint64_t hash = 0xcbf29ce484222325ull;
+    for (auto c : body) hash = (hash ^ c) * 0x100000001b3ull;
+    Bytes g;
+    put_le(g, hash, 8);
+    g.insert(g.end(), body.begin(), body.end());
+    return g;
+}
+Bytes nbsi_table(const Bytes& g) {
+    Bytes t;
+    put_le(t, 0x4E425349, 4); // "NBSI" as the driver compares it
+    put_le(t, 12 + g.size(), 4);
+    t.push_back(1); // one glob
+    t.push_back(1); // directory version
+    put_le(t, 0x564B, 2);
+    t.insert(t.end(), g.begin(), g.end());
+    return t;
+}
+
+namespace {
+using Microsoft::WRL::ComPtr;
+struct Com {
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    ~Com() {
+        if (SUCCEEDED(hr)) CoUninitialize();
+    }
+};
+struct Bstr {
+    BSTR value;
+    Bstr(const wchar_t* s) : value(SysAllocString(s)) {}
+    ~Bstr() { SysFreeString(value); }
+    operator BSTR() const { return value; }
+};
+bool internal(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY t) {
+    return t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL || t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED ||
+           t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED || t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS;
+}
+std::vector<DISPLAYCONFIG_PATH_INFO> display_paths(UINT32 flags) {
+    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
+    std::vector<DISPLAYCONFIG_MODE_INFO> modes;
+    LONG result;
+    do {
+        UINT32 path_count = 0, mode_count = 0;
+        if (GetDisplayConfigBufferSizes(flags, &path_count, &mode_count) != ERROR_SUCCESS) return {};
+        paths.resize(path_count);
+        modes.resize(mode_count);
+        result = QueryDisplayConfig(flags, &path_count, paths.data(), &mode_count, modes.data(), nullptr);
+        paths.resize(path_count);
+    } while (result == ERROR_INSUFFICIENT_BUFFER);
+    return result == ERROR_SUCCESS ? paths : std::vector<DISPLAYCONFIG_PATH_INFO>{};
+}
+std::optional<Panel> edid_ids(const DISPLAYCONFIG_PATH_INFO& path) {
+    DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+    name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+    name.header.size = sizeof name;
+    name.header.adapterId = path.targetInfo.adapterId;
+    name.header.id = path.targetInfo.id;
+    if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || !name.flags.edidIdsValid) return {};
+    return Panel{name.edidManufactureId, name.edidProductCodeId};
+}
+class Windows final : public Platform {
+public:
+    Tables tables() override {
+        Tables t;
+        constexpr DWORD acpi = 'ACPI', dsdt = 'TDSD'; // The provider big-endian, the table ID as its bytes read.
+        auto n = GetSystemFirmwareTable(acpi, dsdt, nullptr, 0);
+        if (!n) throw std::system_error(GetLastError(), std::system_category(), "Read DSDT");
+        t.dsdt.resize(n);
+        if (GetSystemFirmwareTable(acpi, dsdt, t.dsdt.data(), n) != n)
+            throw std::runtime_error("DSDT read changed size");
+        // GetSystemFirmwareTable returns only the first SSDT; Windows keeps every loaded one under this key.
+        HKEY root = nullptr;
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\ACPI", 0, KEY_READ, &root) != ERROR_SUCCESS)
+            throw std::runtime_error("Cannot open HKLM\\HARDWARE\\ACPI");
+        walk(root, t.ssdts);
+        RegCloseKey(root);
+        return t;
+    }
+    std::optional<Ids> host_bridge() override {
+        HDEVINFO set = SetupDiGetClassDevsW(nullptr, L"PCI", nullptr, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (set == INVALID_HANDLE_VALUE) return {};
+        std::optional<Ids> ids;
+        SP_DEVINFO_DATA info{sizeof info};
+        for (DWORD i = 0; !ids && SetupDiEnumDeviceInfo(set, i, &info); ++i) {
+            DWORD bus = ~0u, address = ~0u;
+            wchar_t hardware[2048]{};
+            if (SetupDiGetDeviceRegistryPropertyW(set, &info, SPDRP_BUSNUMBER, nullptr, reinterpret_cast<BYTE*>(&bus),
+                                                  4, nullptr) &&
+                SetupDiGetDeviceRegistryPropertyW(set, &info, SPDRP_ADDRESS, nullptr, reinterpret_cast<BYTE*>(&address),
+                                                  4, nullptr) &&
+                bus == 0 && address == 0 &&
+                SetupDiGetDeviceRegistryPropertyW(set, &info, SPDRP_HARDWAREID, nullptr,
+                                                  reinterpret_cast<BYTE*>(hardware), sizeof hardware - 4, nullptr))
+                ids = parse_pci(hardware);
+        }
+        SetupDiDestroyDeviceInfoList(set);
+        return ids;
+    }
+    std::optional<Ids> gpu() override {
+        auto a = nv::Store::adapter();
+        return a ? parse_pci(a->hardware) : std::nullopt;
+    }
+    std::optional<Panel> panel() override {
+        for (auto& p : display_paths(QDC_ALL_PATHS))
+            if (internal(p.targetInfo.outputTechnology))
+                if (auto ids = edid_ids(p)) return ids;
+        return {};
+    }
+    // The NVIDIA driver reports the panel as external DisplayPort when it drives it after a live switch, so the
+    // active display is matched by the internal panel's EDID IDs, not by its connection type.
+    std::optional<bool> panel_on_nvidia() override {
+        auto ids = panel();
+        for (auto& p : display_paths(QDC_ONLY_ACTIVE_PATHS)) {
+            if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
+            DISPLAYCONFIG_ADAPTER_NAME name{};
+            name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
+            name.header.size = sizeof name;
+            name.header.adapterId = p.targetInfo.adapterId;
+            wchar_t instance[MAX_DEVICE_ID_LEN]{};
+            ULONG size = sizeof instance;
+            DEVPROPTYPE type = 0;
+            if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+                CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
+                                                  reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
+                return {};
+            return _wcsnicmp(instance, L"PCI\\VEN_10DE&", 13) == 0;
+        }
+        return {};
+    }
+    Bytes key() override { return nv::Store::nbsi_table(); }
+    void set_key(const Bytes& table) override { nv::Store::set_nbsi_table(table); }
+    void restart_gpu() override {
+        auto a = nv::Store::adapter();
+        if (!a) throw std::runtime_error("No NVIDIA display adapter to restart");
+        nv::restart_device(a->instance);
+    }
+    std::optional<int> brightness() override {
+        try {
+            Com com;
+            auto [service, path] = brightness_object();
+            if (!service) return {};
+            return int(call(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0));
+        } catch (const winrt::hresult_error& e) {
+            throw std::runtime_error("Backlight WMI: " + winrt::to_string(e.message()));
+        }
+    }
+    void set_brightness(int level) override {
+        if (level < 0 || level > 800) throw std::out_of_range("Backlight level must be 0-800");
+        try {
+            Com com;
+            auto [service, path] = brightness_object();
+            if (!service) throw std::runtime_error("The BIOS has no EC backlight method (NvWmiBrightness)");
+            // The level first: the EC uses it as soon as it owns the backlight.
+            if (call(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 1, L"Level", uint32_t(level)))
+                throw std::runtime_error("The BIOS refused the backlight level");
+            if (call(service.Get(), path, L"NvGetSetBrightnessSource", L"inArg0", 1, L"inArg1", 2))
+                throw std::runtime_error("The BIOS refused to hand the backlight to the EC");
+            auto now = call(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0);
+            if (now != uint32_t(level / 4 * 4)) throw std::runtime_error("Backlight level readback mismatch");
+        } catch (const winrt::hresult_error& e) {
+            throw std::runtime_error("Backlight WMI: " + winrt::to_string(e.message()));
+        }
+    }
+
+private:
+    static void walk(HKEY key, std::vector<Bytes>& out) {
+        for (DWORD i = 0;; ++i) {
+            wchar_t name[256];
+            DWORD count = 256, type = 0, size = 0;
+            auto s = RegEnumValueW(key, i, name, &count, nullptr, &type, nullptr, &size);
+            if (s == ERROR_NO_MORE_ITEMS) break;
+            if (s != ERROR_SUCCESS || type != REG_BINARY || size < 36) continue;
+            Bytes b(size);
+            count = 256;
+            if (RegEnumValueW(key, i, name, &count, nullptr, &type, b.data(), &size) == ERROR_SUCCESS &&
+                std::equal(b.begin(), b.begin() + 4, "SSDT"))
+                out.push_back(std::move(b));
+        }
+        for (DWORD i = 0;; ++i) {
+            wchar_t name[256];
+            DWORD count = 256;
+            if (RegEnumKeyExW(key, i, name, &count, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) break;
+            HKEY sub = nullptr;
+            if (RegOpenKeyExW(key, name, 0, KEY_READ, &sub) != ERROR_SUCCESS) continue;
+            walk(sub, out);
+            RegCloseKey(sub);
+        }
+    }
+    static std::pair<ComPtr<IWbemServices>, std::wstring> brightness_object() {
+        ComPtr<IWbemLocator> locator;
+        winrt::check_hresult(
+            CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&locator)));
+        ComPtr<IWbemServices> service;
+        winrt::check_hresult(
+            locator->ConnectServer(Bstr(L"ROOT\\WMI"), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &service));
+        winrt::check_hresult(CoSetProxyBlanket(service.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
+                                               RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr,
+                                               EOAC_NONE));
+        ComPtr<IEnumWbemClassObject> rows;
+        if (FAILED(service->ExecQuery(Bstr(L"WQL"), Bstr(L"SELECT InstanceName FROM NvWmiBrightness"),
+                                      WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &rows)))
+            return {};
+        ComPtr<IWbemClassObject> row;
+        ULONG returned = 0;
+        if (rows->Next(5000, 1, &row, &returned) != WBEM_S_NO_ERROR || !returned) return {};
+        VARIANT v;
+        VariantInit(&v);
+        std::wstring path;
+        if (SUCCEEDED(row->Get(L"InstanceName", 0, &v, nullptr, nullptr)) && v.vt == VT_BSTR)
+            path = L"NvWmiBrightness.InstanceName='" + std::wstring(v.bstrVal) + L"'";
+        VariantClear(&v);
+        if (path.empty()) return {};
+        return {service, path};
+    }
+    static uint32_t call(IWbemServices* service, const std::wstring& path, const wchar_t* method, const wchar_t* first,
+                         uint32_t a, const wchar_t* second, uint32_t b) {
+        ComPtr<IWbemClassObject> cls, signature, input, output;
+        winrt::check_hresult(service->GetObject(Bstr(L"NvWmiBrightness"), 0, nullptr, &cls, nullptr));
+        winrt::check_hresult(cls->GetMethod(method, 0, &signature, nullptr));
+        winrt::check_hresult(signature->SpawnInstance(0, &input));
+        for (auto [name, value] : {std::pair{first, a}, std::pair{second, b}}) {
+            VARIANT v;
+            VariantInit(&v);
+            v.vt = VT_I4;
+            v.lVal = LONG(value);
+            winrt::check_hresult(input->Put(name, 0, &v, 0));
+        }
+        winrt::check_hresult(
+            service->ExecMethod(Bstr(path.c_str()), Bstr(method), 0, nullptr, input.Get(), &output, nullptr));
+        VARIANT v;
+        VariantInit(&v);
+        winrt::check_hresult(output->Get(L"Result", 0, &v, nullptr, nullptr));
+        VARIANT n;
+        VariantInit(&n);
+        auto hr = VariantChangeType(&n, &v, 0, VT_UI4);
+        VariantClear(&v);
+        winrt::check_hresult(hr);
+        return n.ulVal;
+    }
+};
+}
+std::unique_ptr<Platform> windows_platform() { return std::make_unique<Windows>(); }
+config::Json diagnostic(EcTransport& ec, Platform& p) {
+    using config::Json;
+    Json j = Json::object();
+    auto reading = [&](const char* name, const std::function<Json()>& read) {
+        try {
+            j[name] = read();
+        } catch (const std::exception& e) {
+            j[name] = {{"error", e.what()}};
+        }
+    };
+    Capability c;
+    reading("tables", [&] {
+        c = inspect(p.tables());
+        return Json{{"switchingTable", c.switching},
+                    {"memoryCalls", c.memory_calls},
+                    {"dpmf", c.dpmf ? Json(config::hex_text(*c.dpmf, 8)) : Json(nullptr)},
+                    {"reason", c.reason}};
+    });
+    if (c.dpmf)
+        reading("dpmfArea", [&] { // VEND (2 bytes), device ID, DPMF, SDMF, from DPMF-5
+            std::string row;
+            for (uint32_t a = *c.dpmf - 5; a < *c.dpmf + 3; ++a)
+                row += (row.empty() ? "" : " ") + hex4(ec.read_memory(a)).substr(2);
+            return Json(row);
+        });
+    auto ids = [](const std::optional<Ids>& i) {
+        return i ? Json(hex4(i->vendor) + ":" + hex4(i->device) + " " + hex4(i->subsystem_vendor) + ":" +
+                        hex4(i->subsystem))
+                 : Json(nullptr);
+    };
+    reading("hostBridge", [&] { return ids(p.host_bridge()); });
+    reading("gpu", [&] { return ids(p.gpu()); });
+    reading("panel", [&] {
+        auto panel = p.panel();
+        return panel ? Json(hex4(panel->manufacturer) + ":" + hex4(panel->product)) : Json(nullptr);
+    });
+    reading("panelOnNvidia", [&] { return config::nullable(p.panel_on_nvidia()); });
+    reading("keyBytes", [&] { return Json(p.key().size()); });
+    reading("backlightLevel", [&] { return config::nullable(p.brightness()); });
+    return j;
+}
+}

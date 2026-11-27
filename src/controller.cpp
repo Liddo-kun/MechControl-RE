@@ -111,6 +111,7 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
             diagnostic_(device ? std::string("NVIDIA controls not offered: GPU 10DE:") + id + " is older than RTX 40"
                                : std::string("NVIDIA controls not offered: no NVIDIA GPU found"));
     }
+    if (nvidia_hardware) optimus_platform_ = optimus::windows_platform();
     nvidia_ = std::move(driver);
     if (nvidia_) {
         nvidia_available_ = dlppc_available_ = temp_target_available_ = vf_available_ = true;
@@ -567,6 +568,7 @@ std::vector<std::string> Controller::start() {
         diagnostic_(cooler_ ? "Liquid cooler support enabled (0x7A4 bit 7 set)"
                             : "Liquid cooler support not shown (0x7A4 bit 7 clear or unread)");
     }
+    optimus_start(); // A GPU restart it makes comes before anything connects to the driver.
     if (nvidia_available_ && (nv::Store::saved() || store_.settings().disable_dlppc)) {
         try {
             open_nvidia();
@@ -1303,6 +1305,16 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         } catch (const std::exception& ex) {
             diagnostic_(std::string("Recovery not applied: ") + ex.what());
         }
+    if (optimus_at_ && now >= optimus_at_) {
+        optimus_at_ = 0;
+        // Some resumes run the BIOS code that sets the display-mode byte back to 3.
+        if (optimus_offered_ && store_.settings().advanced_optimus) try {
+                if (session_.transport().read_memory(*optimus_.dpmf) == optimus::hybrid) optimus_apply("resume");
+            } catch (const std::exception& ex) {
+                optimus_note_ = ex.what();
+                diagnostic_(std::string("[Advanced Optimus] After resume: ") + ex.what());
+            }
+    }
     if (gpu_check_at_ && now >= gpu_check_at_) {
         gpu_check_at_ = 0;
         try {
@@ -1455,6 +1467,7 @@ ControlResult Controller::run(const Resume&) {
     resume_at_ = GetTickCount64() + 3000;
     watchdog_ = resume_at_;
     gpu_check_at_ = GetTickCount64() + 8000;
+    optimus_at_ = GetTickCount64() + 6000;
     if (lighting_) lighting_->resume(GetTickCount64());
     return {};
 }

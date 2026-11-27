@@ -22,6 +22,10 @@
     "ecBypass": "0x780", "ecBypassLimits": "0x781", "acStatus": "0x490", "ecRunState": "0x6E6"
   },
   "ecBypass": { "value": "0xA2", "ecVersions": ["77.0"] },
+  "advancedOptimus": {
+    "tested": "X6AR55xY, BIOS N.1.13MRO16, RTX 5090 Laptop, driver 621.24, BOE NE160QDM-NM9: live switch and G-SYNC by hand on 2026-11-27",
+    "panelFirmware": { "E509:0D5A": "B46B" }
+  },
   "fanTable": {
     "format": "RamFan1",
     "cpuTempUpBase": "0xF00", "cpuTempDownBase": "0xF10", "cpuDutyBase": "0xF20",

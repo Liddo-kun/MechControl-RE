@@ -79,6 +79,17 @@ void from_json(const Json& j, EcBypass& v) {
         v.ec_versions.push_back({low, dash == entry.npos ? low : version(entry.substr(dash + 1))});
     }
 }
+void from_json(const Json& j, AdvancedOptimus& v) {
+    object(j);
+    F("tested", tested);
+    F("panelFirmware", panel_firmware);
+    auto hex4 = [](std::string_view s) {
+        return s.size() == 4 && std::all_of(s.begin(), s.end(), [](char c) { return isxdigit((unsigned char)c); });
+    };
+    for (const auto& [panel, word] : v.panel_firmware)
+        if (panel.size() != 9 || panel[4] != ':' || !hex4(panel.substr(0, 4)) || !hex4(panel.substr(5)) || !hex4(word))
+            throw std::runtime_error("Invalid advancedOptimus panelFirmware entry: " + panel);
+}
 void from_json(const Json& j, FanTable& v) {
     object(j);
     F("format", format);
@@ -112,6 +123,7 @@ void from_json(const Json& j, MachineProfile& v) {
     F("modeDefaults", modes);
     F("modePresets", mode_presets);
     F("ecBypass", ec_bypass);
+    F("advancedOptimus", advanced_optimus);
     F("activationAck", activation_ack);
     F("operatingMode", operating_mode);
 }

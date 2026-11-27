@@ -228,25 +228,32 @@ void Power::configure(bool unlock, const config::GpuSettings& g, bool allow_rest
     log_(std::string("NVIDIA limits configured; unlock ") + (enabled ? "on" : "off") + rail("NVVDD", now.nv) +
          rail("MSVDD", now.ms) + rail("board input", now.input) + "; GPU restart " + (reset ? "yes" : "no"));
 }
-void Power::restart() {
+void restart_device(const std::wstring& instance, const std::function<void()>& started) {
     wchar_t system[MAX_PATH]{};
     if (!GetSystemDirectoryW(system, MAX_PATH)) throw std::runtime_error("Cannot locate pnputil");
     auto exe = std::filesystem::path(system) / L"pnputil.exe";
-    std::wstring command = L"\"" + exe.wstring() + L"\" /restart-device \"" + store_->instance + L"\"";
+    std::wstring command = L"\"" + exe.wstring() + L"\" /restart-device \"" + instance + L"\"";
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
     if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr,
                         &startup, &process))
         throw std::system_error(GetLastError(), std::system_category(), "NVIDIA restart");
-    modified = uncertain = true;
+    if (started) started();
     Handle thread(process.hThread), handle(process.hProcess);
     if (WaitForSingleObject(handle.get(), 60000) != WAIT_OBJECT_0)
-        throw std::runtime_error(
-            "GPU restart did not finish within 60 seconds; restart Windows before applying limits");
+        throw std::runtime_error("GPU restart did not finish within 60 seconds; restart Windows");
     DWORD code = 0;
     if (!GetExitCodeProcess(handle.get(), &code) || code)
-        throw std::runtime_error("GPU restart failed; restart Windows to activate staged limits");
+        throw std::runtime_error("GPU restart failed; restart Windows");
+}
+void Power::restart() {
+    try {
+        restart_device(store_->instance, [this] { modified = uncertain = true; });
+    } catch (const std::runtime_error& e) {
+        if (!uncertain) throw;
+        throw std::runtime_error(std::string(e.what()) + " to activate staged limits");
+    }
     for (int i = 0;; ++i) {
         try {
             api_->reinitialize();

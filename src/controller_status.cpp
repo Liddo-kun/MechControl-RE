@@ -90,6 +90,7 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
         } catch (const std::exception& e) {
             j["gpuError"] = e.what();
         }
+        j["backlight"] = backlight_status();
         j["vfOverclock"] = vf_overclock();
         j["vfForeign"] = vf_foreign_;
     }
@@ -312,8 +313,8 @@ Json Controller::fans_status() {
             {"cpuTempC", s.cpu_temp.value_or(0)},
             {"gpuTempC", s.gpu_temp.value_or(0)}};
 }
-// Owned state only, no EC reads: the bypass, the live liquid cooler flag and the voltage offset the BIOS held when
-// it was last read or written.
+// Owned state only, no EC reads: the bypass, the live liquid cooler flag, the voltage offset the BIOS held when it
+// was last read or written and Advanced Optimus.
 Json Controller::advanced_status() const {
     return {{"voltageOffset",
              {{"available", voltage_.unavailable.empty()},
@@ -326,7 +327,8 @@ Json Controller::advanced_status() const {
               {"active", bypass_active_},
               {"clearing", bypass_clearing_},
               {"status", bypass_status_}}},
-            {"coolerFlag", {{"available", session_.hardware.liquid_cooling()}, {"connected", cooler_flag_}}}};
+            {"coolerFlag", {{"available", session_.hardware.liquid_cooling()}, {"connected", cooler_flag_}}},
+            {"advancedOptimus", optimus_status()}};
 }
 Json Controller::status() {
     Json value = {
