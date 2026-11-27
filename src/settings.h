@@ -166,6 +166,7 @@ private:
     void warn(const std::string&);
     void load_settings();
     void save_settings();
+    template <class T> void set(T Settings::* field, T value);
     template <class T> T load_direct(const char* filename);
     template <class T> void save_direct(const char* filename, const T&);
     std::filesystem::path directory_;

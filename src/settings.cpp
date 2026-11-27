@@ -413,88 +413,28 @@ void ProfileStore::select(int slot) {
         throw;
     }
 }
-void ProfileStore::set_disable_dlppc(bool value) {
-    bool old = settings_.disable_dlppc;
-    settings_.disable_dlppc = value;
+// Restores the old value when the file cannot be written.
+template <class T> void ProfileStore::set(T Settings::* field, T value) {
+    T old = std::exchange(settings_.*field, value);
     try {
         save_settings();
     } catch (...) {
-        settings_.disable_dlppc = old;
+        settings_.*field = old;
         throw;
     }
 }
-void ProfileStore::set_gpu_keep_awake(bool value) {
-    bool old = settings_.gpu_keep_awake;
-    settings_.gpu_keep_awake = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.gpu_keep_awake = old;
-        throw;
-    }
-}
+void ProfileStore::set_disable_dlppc(bool value) { set(&Settings::disable_dlppc, value); }
+void ProfileStore::set_gpu_keep_awake(bool value) { set(&Settings::gpu_keep_awake, value); }
 void ProfileStore::set_charge_limit(int value) {
     if (value < charge_limit_min || value > 100)
         throw std::out_of_range("Charge limit must be " + std::to_string(charge_limit_min) + "-100");
-    int old = settings_.charge_limit;
-    settings_.charge_limit = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.charge_limit = old;
-        throw;
-    }
+    set(&Settings::charge_limit, value);
 }
-void ProfileStore::set_ac_auto_boot(bool value) {
-    bool old = settings_.ac_auto_boot;
-    settings_.ac_auto_boot = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.ac_auto_boot = old;
-        throw;
-    }
-}
-void ProfileStore::set_update_check(bool value) {
-    bool old = settings_.update_check;
-    settings_.update_check = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.update_check = old;
-        throw;
-    }
-}
-void ProfileStore::set_gsync_key(bool value) {
-    bool old = settings_.gsync_key;
-    settings_.gsync_key = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.gsync_key = old;
-        throw;
-    }
-}
-void ProfileStore::set_advanced_optimus(bool value) {
-    bool old = settings_.advanced_optimus;
-    settings_.advanced_optimus = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.advanced_optimus = old;
-        throw;
-    }
-}
-void ProfileStore::set_vf_intro(bool value) {
-    bool old = settings_.vf_intro;
-    settings_.vf_intro = value;
-    try {
-        save_settings();
-    } catch (...) {
-        settings_.vf_intro = old;
-        throw;
-    }
-}
+void ProfileStore::set_ac_auto_boot(bool value) { set(&Settings::ac_auto_boot, value); }
+void ProfileStore::set_update_check(bool value) { set(&Settings::update_check, value); }
+void ProfileStore::set_gsync_key(bool value) { set(&Settings::gsync_key, value); }
+void ProfileStore::set_advanced_optimus(bool value) { set(&Settings::advanced_optimus, value); }
+void ProfileStore::set_vf_intro(bool value) { set(&Settings::vf_intro, value); }
 void ProfileStore::rename(int slot, const std::string& name) {
     slot_path(slot);
     auto old = settings_.names[slot - 1];
