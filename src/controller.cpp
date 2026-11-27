@@ -101,8 +101,8 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
     if (!run_blocking_) run_blocking_ = [](std::function<void()> work) { work(); };
     // The NVIDIA controls are offered only where they can work, which the adapter's PCI device ID shows without
     // waking the driver. Elsewhere the UI hides them.
+    auto device = nvidia_hardware ? nv::Store::device() : std::nullopt;
     if (nvidia_hardware && features_.gpu_power()) {
-        auto device = nv::Store::device();
         nvidia_available_ = dlppc_available_ = device && nv::supported_generation(*device);
         temp_target_available_ = vf_available_ = device.has_value(); // Any generation; the driver decides.
         char id[8]{};
@@ -111,7 +111,7 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
             diagnostic_(device ? std::string("NVIDIA controls not offered: GPU 10DE:") + id + " is older than RTX 40"
                                : std::string("NVIDIA controls not offered: no NVIDIA GPU found"));
     }
-    if (nvidia_hardware) optimus_platform_ = optimus::windows_platform();
+    if (device) optimus_platform_ = optimus::windows_platform(); // Both features need an NVIDIA GPU.
     nvidia_ = std::move(driver);
     if (nvidia_) {
         nvidia_available_ = dlppc_available_ = temp_target_available_ = vf_available_ = true;
@@ -1309,9 +1309,9 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         optimus_at_ = 0;
         // Some resumes run the BIOS code that sets the display-mode byte back to 3.
         // The G-SYNC key is in the registry and survives.
-        if (optimus_offered_ && store_.settings().advanced_optimus) try {
+        if (optimus_reason_.empty() && store_.settings().advanced_optimus) try {
                 std::string log = "[Advanced Optimus] After resume:";
-                if (session_.transport().read_memory(*optimus_.dpmf) == optimus::hybrid && optimus_byte(log)) {
+                if (session_.transport().read_memory(dpmf_) == optimus::hybrid && optimus_byte(log)) {
                     optimus_restart(log);
                     optimus_note_.clear();
                 }

@@ -10,47 +10,61 @@ using namespace config;
 void Controller::optimus_start() {
     if (!optimus_platform_) return;
     auto& settings = store_.settings();
+    auto& p = *optimus_platform_;
     try {
-        gsync_reason_ = optimus::gsync_reason(*optimus_platform_);
+        gsync_reason_ = optimus::gsync_reason(p);
+        // The key's payload: the driver compares the host bridge and GPU with the machine and the panel with its EDID.
+        // The panel firmware word comes from the model profile where it is known.
+        if (gsync_reason_.empty()) {
+            auto panel = p.panel().value();
+            std::optional<uint16_t> firmware;
+            if (const auto& known = session_.profile.advanced_optimus)
+                if (auto i = known->panel_firmware.find(optimus::hex4(panel.manufacturer) + ":" +
+                                                        optimus::hex4(panel.product));
+                    i != known->panel_firmware.end())
+                    firmware = i->second;
+            gsync_payload_ = optimus::payload(p.host_bridge().value(), p.gpu().value(), panel, firmware);
+        }
     } catch (const std::exception& ex) {
         gsync_reason_ = std::string("the check failed: ") + ex.what();
     }
-    gsync_offered_ = gsync_reason_.empty();
-    diagnostic_(gsync_offered_ ? std::string("[G-SYNC key] Offered; setting ") + (settings.gsync_key ? "on" : "off")
-                               : "[G-SYNC key] Not offered: " + gsync_reason_ +
-                                     (settings.gsync_key ? "; the setting stays on, nothing written" : ""));
+    diagnostic_(gsync_reason_.empty()
+                    ? std::string("[G-SYNC key] Offered; setting ") + (settings.gsync_key ? "on" : "off")
+                    : "[G-SYNC key] Not offered: " + gsync_reason_ +
+                          (settings.gsync_key ? "; the setting stays on, nothing written" : ""));
     std::optional<uint8_t> mode;
+    optimus::Capability tables;
     try {
-        optimus_ = optimus::inspect(optimus_platform_->tables());
-        optimus_reason_ = optimus_.reason;
+        tables = optimus::inspect(p.tables());
+        optimus_reason_ = tables.reason;
         if (optimus_reason_.empty()) {
             auto& ec = session_.transport();
-            auto dpmf = *optimus_.dpmf;
-            if (ec.read_memory(dpmf + optimus::vend_offset) != 0xDE ||
-                ec.read_memory(dpmf + optimus::vend_offset + 1) != 0x10)
+            dpmf_ = *tables.dpmf;
+            if (ec.read_memory(dpmf_ + optimus::vend_offset) != 0xDE ||
+                ec.read_memory(dpmf_ + optimus::vend_offset + 1) != 0x10)
                 optimus_reason_ = "the BIOS's NVIDIA vendor ID (VEND) does not read 10DE before its display-mode byte";
             else
-                mode = ec.read_memory(dpmf);
+                mode = ec.read_memory(dpmf_);
         }
     } catch (const std::exception& ex) {
         optimus_reason_ = std::string("the check failed: ") + ex.what();
     }
-    optimus_offered_ = optimus_reason_.empty();
-    diagnostic_(optimus_offered_ ? "[Advanced Optimus] Offered: switch table " + optimus_.switching +
-                                       ", display-mode byte at " + hex_text(*optimus_.dpmf, 8) + " reads " +
-                                       std::to_string(*mode) + "; setting " + (settings.advanced_optimus ? "on" : "off")
-                                 : "[Advanced Optimus] Not offered: " + optimus_reason_ +
-                                       (settings.advanced_optimus ? "; the setting stays on, nothing written" : ""));
+    bool offered = optimus_reason_.empty();
+    diagnostic_(offered ? "[Advanced Optimus] Offered: switch table " + tables.switching + ", display-mode byte at " +
+                              hex_text(dpmf_, 8) + " reads " + std::to_string(*mode) + "; setting " +
+                              (settings.advanced_optimus ? "on" : "off")
+                        : "[Advanced Optimus] Not offered: " + optimus_reason_ +
+                              (settings.advanced_optimus ? "; the setting stays on, nothing written" : ""));
     // A key the driver lost (a driver install replaces its key) and the byte the BIOS reset, with one restart.
     std::string log = "[Display] At startup:";
     bool key = false, byte = false;
-    if (gsync_offered_ && settings.gsync_key) try {
+    if (gsync_reason_.empty() && settings.gsync_key) try {
             key = gsync_store(true, log);
         } catch (const std::exception& ex) {
             gsync_note_ = ex.what();
             diagnostic_(std::string("[G-SYNC key] At startup: ") + ex.what());
         }
-    if (optimus_offered_ && settings.advanced_optimus) try {
+    if (offered && settings.advanced_optimus) try {
             byte = optimus_byte(log);
         } catch (const std::exception& ex) {
             optimus_note_ = ex.what();
@@ -66,34 +80,15 @@ void Controller::optimus_start() {
     else if (log.size() > 21)
         diagnostic_(log);
 }
-// The key's payload from the live IDs: the driver compares the host bridge and GPU with the machine and the panel with
-// its EDID. The panel firmware word comes from the model profile where it is known.
-std::string Controller::gsync_payload(std::string& log) {
-    auto& p = *optimus_platform_;
-    auto host = p.host_bridge();
-    auto gpu = p.gpu();
-    auto panel = p.panel();
-    if (!host || !gpu || !panel)
-        throw std::runtime_error(std::string("G-SYNC key not built: the ") +
-                                 (!host  ? "host bridge's"
-                                  : !gpu ? "NVIDIA GPU's"
-                                         : "internal panel's EDID") +
-                                 " IDs are unknown");
-    std::optional<uint16_t> firmware;
-    if (const auto& known = session_.profile.advanced_optimus) {
-        auto i = known->panel_firmware.find(optimus::hex4(panel->manufacturer) + ":" + optimus::hex4(panel->product));
-        if (i != known->panel_firmware.end()) firmware = optimus::parse_hex4(i->second);
-    }
-    auto payload = optimus::payload(*host, *gpu, *panel, firmware);
-    log += " G-SYNC key for " + payload;
-    return payload;
-}
 // Writes the key and its display entry, or deletes them, where the driver key holds something else. True when
 // something changed.
 bool Controller::gsync_store(bool on, std::string& log) {
     auto& p = *optimus_platform_;
     optimus::Bytes key;
-    if (on) key = optimus::nbsi_table(optimus::glob(optimus::key_text(optimus::key_name, gsync_payload(log))));
+    if (on) {
+        key = optimus::nbsi_table(optimus::glob(optimus::key_text(optimus::key_name, gsync_payload_)));
+        log += " G-SYNC key for " + gsync_payload_;
+    }
     bool changed = p.key() != key;
     if (changed) {
         writes_started_ = true;
@@ -119,7 +114,7 @@ bool Controller::gsync_store(bool on, std::string& log) {
 // DPMF 3 -> 4. True when it changed.
 bool Controller::optimus_byte(std::string& log) {
     writes_started_ = true;
-    if (session_.guard->display_mode(*optimus_.dpmf)) {
+    if (session_.guard->display_mode(dpmf_)) {
         log += " display-mode byte 3 -> 4;";
         return true;
     }
@@ -151,7 +146,8 @@ void Controller::optimus_restart(const std::string& log) {
 }
 ControlResult Controller::run(const GsyncKeyApply& c) {
     if (!optimus_platform_) throw std::runtime_error("The G-SYNC key is not available here");
-    if (c.enabled && !gsync_offered_) throw std::runtime_error("The G-SYNC key is not available: " + gsync_reason_);
+    if (c.enabled && !gsync_reason_.empty())
+        throw std::runtime_error("The G-SYNC key is not available: " + gsync_reason_);
     // On is kept even if this attempt fails, so the next start tries again; off only once the key is gone.
     if (c.enabled) store_.set_gsync_key(true);
     std::string log = std::string("[G-SYNC key] ") + (c.enabled ? "Turn-on:" : "Turn-off:");
@@ -183,7 +179,7 @@ ControlResult Controller::run(const AdvancedOptimusApply& c) {
                 .applied = true,
                 .saved = true};
     }
-    if (!optimus_offered_) throw std::runtime_error("Advanced Optimus is not available: " + optimus_reason_);
+    if (!optimus_reason_.empty()) throw std::runtime_error("Advanced Optimus is not available: " + optimus_reason_);
     store_.set_advanced_optimus(true); // Kept even if this attempt fails: the next start tries again.
     std::string log = "[Advanced Optimus] Turn-on:";
     try {
@@ -202,47 +198,35 @@ ControlResult Controller::run(const AdvancedOptimusApply& c) {
 }
 // Owned state only. Each is shown where its check passed, and where it no longer does while its setting is on, so
 // that it can still be turned off.
-Json Controller::gsync_status() const {
-    bool wanted = store_.settings().gsync_key;
-    if (!gsync_offered_ && !wanted) return nullptr;
+Json Controller::optimus_status(bool wanted, const std::string& reason, const std::string& note) const {
+    if (!reason.empty() && !wanted) return nullptr;
     const auto& known = session_.profile.advanced_optimus;
-    return {{"available", gsync_offered_},
-            {"reason", gsync_reason_},
+    return {{"available", reason.empty()},
+            {"reason", reason},
             {"enabled", wanted},
             {"tested", known ? known->tested : std::string()},
-            {"note", gsync_note_}};
-}
-Json Controller::optimus_status() const {
-    bool wanted = store_.settings().advanced_optimus;
-    if (!optimus_offered_ && !wanted) return nullptr;
-    const auto& known = session_.profile.advanced_optimus;
-    return {{"available", optimus_offered_},
-            {"reason", optimus_reason_},
-            {"enabled", wanted},
-            {"tested", known ? known->tested : std::string()},
-            {"note", optimus_note_}};
+            {"note", note}};
 }
 // The backlight slider exists only while the NVIDIA GPU drives the panel in the Dynamic display mode (DPMF 4, set by
 // this app or anything else): the BIOS method then reports the EC as the backlight's source. Elsewhere the GPU's own
 // brightness control works.
+bool Controller::backlight_live() {
+    return optimus_reason_.empty() && session_.transport().read_memory(dpmf_) == optimus::dynamic &&
+           optimus_platform_->panel_on_nvidia() == true;
+}
 Json Controller::backlight_status() {
-    if (!optimus_offered_) return nullptr;
     try {
-        if (session_.transport().read_memory(*optimus_.dpmf) != optimus::dynamic) return nullptr;
-        if (optimus_platform_->panel_on_nvidia() != true) return nullptr;
+        if (!backlight_live()) return nullptr;
         auto level = optimus_platform_->brightness();
-        if (!level) return nullptr;
-        return {{"percent", (*level + 4) / 8}};
+        return level ? Json{{"percent", (*level + 4) / 8}} : Json(nullptr);
     } catch (const std::exception& ex) {
         return {{"error", ex.what()}};
     }
 }
 ControlResult Controller::run(const BacklightApply& c) {
-    if (!optimus_offered_) throw std::runtime_error("The backlight control needs the BIOS's display switch");
     // Not lower: a dark screen would hide the slider that brings it back.
     if (c.percent < 10 || c.percent > 100) throw std::out_of_range("Backlight must be 10-100%");
-    if (session_.transport().read_memory(*optimus_.dpmf) != optimus::dynamic ||
-        optimus_platform_->panel_on_nvidia() != true)
+    if (!backlight_live())
         throw std::runtime_error("The NVIDIA GPU does not drive the screen in the Dynamic display mode; use Windows' "
                                  "brightness control");
     writes_started_ = true;

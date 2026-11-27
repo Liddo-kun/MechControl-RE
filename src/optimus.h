@@ -54,10 +54,10 @@ std::string payload(const Ids& host, const Ids& gpu, const Panel&, std::optional
 // check it.
 std::string key_text(std::string_view name, std::string_view payload);
 inline constexpr std::string_view key_name = "MECHCONTROLGSYNCXKEY";
+static_assert(key_name.size() == 20);
 Bytes glob(std::string_view text);   // FNV-1a 64 hash, "KV", size, version 1, text
 Bytes nbsi_table(const Bytes& glob); // The RMemNBSItable value: an NBSI directory holding the one glob
 std::string hex4(uint16_t);          // "0D5A"
-std::optional<uint16_t> parse_hex4(std::string_view);
 // Whether an EDID declares adaptive sync: a DisplayID 2.x Adaptive-Sync data block (tag 0x2B, how eDP panels declare
 // it) or a CTA-861 vendor block with AMD's OUI 00001A (FreeSync). A range-limits descriptor alone is not taken as one,
 // because fixed-rate panels carry it too.

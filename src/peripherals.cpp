@@ -3,63 +3,27 @@
 #include <setupapi.h>
 #include <hidsdi.h>
 #include <hidpi.h>
-#include <wbemidl.h>
-#include <wrl/client.h>
+#include "wmi.h"
 #include <algorithm>
 #include <cmath>
-#include <winrt/base.h>
 
 namespace mech {
 using namespace config;
+using namespace wmi;
 namespace {
 int rounded(double value) { return static_cast<int>(std::nearbyint(value)); } // Midpoints go to the even number.
-struct Com {
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    ~Com() {
-        if (SUCCEEDED(hr)) CoUninitialize();
-    }
-};
-struct Bstr {
-    BSTR value;
-    Bstr(const wchar_t* s) : value(SysAllocString(s)) {}
-    ~Bstr() { SysFreeString(value); }
-    operator BSTR() const { return value; }
-};
-using Microsoft::WRL::ComPtr;
-ComPtr<IWbemServices> wmi() {
-    ComPtr<IWbemLocator> locator;
-    winrt::check_hresult(CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&locator)));
-    ComPtr<IWbemServices> service;
-    winrt::check_hresult(
-        locator->ConnectServer(Bstr(L"ROOT\\WMI"), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &service));
-    winrt::check_hresult(CoSetProxyBlanket(service.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-                                           RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE));
-    return service;
-}
 uint8_t dimming_call(IWbemServices* service, uint64_t data) {
-    ComPtr<IWbemClassObject> cls, signature, input, output;
-    winrt::check_hresult(service->GetObject(Bstr(L"AcpiTest_MULong"), 0, nullptr, &cls, nullptr));
-    winrt::check_hresult(cls->GetMethod(L"GetSetULong", 0, &signature, nullptr));
-    winrt::check_hresult(signature->SpawnInstance(0, &input));
-    VARIANT v;
-    VariantInit(&v);
-    v.vt = VT_BSTR;
-    v.bstrVal = SysAllocString(std::to_wstring(data).c_str());
-    auto hr = input->Put(L"Data", 0, &v, CIM_UINT64);
-    VariantClear(&v);
-    winrt::check_hresult(hr);
-    winrt::check_hresult(service->ExecMethod(Bstr(L"AcpiTest_MULong.InstanceName='ACPI\\PNP0C14\\1_1'"),
-                                             Bstr(L"GetSetULong"), 0, nullptr, input.Get(), &output, nullptr));
-    VariantInit(&v);
-    winrt::check_hresult(output->Get(L"Return", 0, &v, nullptr, nullptr));
-    VARIANT n;
-    VariantInit(&n);
-    hr = VariantChangeType(&n, &v, 0, VT_UI4);
-    VariantClear(&v);
-    winrt::check_hresult(hr);
-    auto result = static_cast<uint8_t>(n.ulVal);
-    VariantClear(&n);
-    return result;
+    auto put = [&](IWbemClassObject* input) {
+        VARIANT v;
+        VariantInit(&v);
+        v.vt = VT_BSTR;
+        v.bstrVal = SysAllocString(std::to_wstring(data).c_str());
+        auto hr = input->Put(L"Data", 0, &v, CIM_UINT64);
+        VariantClear(&v);
+        winrt::check_hresult(hr);
+    };
+    return static_cast<uint8_t>(call(service, L"AcpiTest_MULong", L"GetSetULong",
+                                     L"AcpiTest_MULong.InstanceName='ACPI\\PNP0C14\\1_1'", put, L"Return"));
 }
 // What the EC holds for its single-zone keyboard: a color of 0-50 a channel and a brightness level of 0-4, which
 // it multiplies without a range check. It takes an all-zero color as a request for its default one, so black is
@@ -465,7 +429,7 @@ void Lighting::tick(ULONGLONG now, std::optional<DWORD> idle_ms) {
 bool local_dimming_available() {
     try {
         Com com;
-        auto service = wmi();
+        auto service = connect();
         ComPtr<IWbemClassObject> object;
         return SUCCEEDED(service->GetObject(Bstr(L"AcpiTest_MULong.InstanceName='ACPI\\PNP0C14\\1_1'"), 0, nullptr,
                                             &object, nullptr));
@@ -476,7 +440,7 @@ bool local_dimming_available() {
 void set_local_dimming(bool enabled) {
     try {
         Com com;
-        auto service = wmi();
+        auto service = connect();
         if (dimming_call(service.Get(), 0x0000050000000000ULL + (enabled ? 2 : 1)) != (enabled ? 0xBB : 0xAA))
             throw std::runtime_error("Local dimming EC WMI result mismatch");
         if (dimming_call(service.Get(), 0x0000050000000000ULL + (enabled ? 0xE : 0xD)) != (enabled ? 0xE : 0xD))

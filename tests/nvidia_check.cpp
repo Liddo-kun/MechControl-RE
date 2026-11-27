@@ -57,7 +57,6 @@ void advanced_optimus() {
         o::key_text(o::key_name, plain) ==
             R"(952468287716Genuine NVIDIA Certified GSync Ready Platform for MECHCONTROLGSYNCXKEY - ;3!1> +$ \IO)+LMR^X4]PP/HB1^5<0_I+SY&F]F C:^ - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R))",
         "MechControl's key name gives the key the driver's validator accepts");
-    refuses([&] { o::key_text("SHORT", plain); }, "a key name other than 20 characters is refused");
     auto c = o::inspect(optimus_fixture::tables());
     check(c.reason.empty() && c.switching == "NvDDSN20" && c.memory_calls && c.dpmf == optimus_fixture::dpmf,
           "the ACPI check finds the switch table, the memory methods and DPMF through a named region base");
@@ -76,16 +75,8 @@ void advanced_optimus() {
     check(o::adaptive_sync(e) && o::adaptive_sync(freesync) && !o::adaptive_sync(optimus_fixture::edid(false)) &&
               !o::adaptive_sync(Bytes(e.begin(), e.begin() + 128)) && !o::adaptive_sync(overrun),
           "adaptive sync is a DisplayID Adaptive-Sync block or AMD's vendor block, not a base block alone");
-    optimus_fixture::Platform p;
-    check(o::gsync_reason(p).empty(), "the G-SYNC key is offered without the switch tables being consulted");
-    p.acpi = optimus_fixture::tables(false);
-    p.screen_edid = optimus_fixture::edid(false);
-    auto no_sync = o::gsync_reason(p);
-    p.screen_edid = e;
-    p.adapter.reset();
-    check(no_sync.find("adaptive sync") != std::string::npos && !o::gsync_reason(p).empty(),
-          "a panel without adaptive sync or a machine without an NVIDIA GPU is not offered the key");
 }
+
 // Structural ROM from the source BiosFixture, not an OEM image.
 struct Fixture {
     Bytes b;

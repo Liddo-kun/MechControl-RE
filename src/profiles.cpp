@@ -82,13 +82,16 @@ void from_json(const Json& j, EcBypass& v) {
 void from_json(const Json& j, AdvancedOptimus& v) {
     object(j);
     F("tested", tested);
-    F("panelFirmware", panel_firmware);
+    std::map<std::string, std::string> words;
+    field(j, "panelFirmware", words);
     auto hex4 = [](std::string_view s) {
         return s.size() == 4 && std::all_of(s.begin(), s.end(), [](char c) { return isxdigit((unsigned char)c); });
     };
-    for (const auto& [panel, word] : v.panel_firmware)
+    for (const auto& [panel, word] : words) {
         if (panel.size() != 9 || panel[4] != ':' || !hex4(panel.substr(0, 4)) || !hex4(panel.substr(5)) || !hex4(word))
             throw std::runtime_error("Invalid advancedOptimus panelFirmware entry: " + panel);
+        v.panel_firmware[panel] = static_cast<uint16_t>(std::stoul(word, nullptr, 16));
+    }
 }
 void from_json(const Json& j, FanTable& v) {
     object(j);

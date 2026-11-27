@@ -45,7 +45,7 @@ struct EcBypass {
 struct AdvancedOptimus {
     std::string tested; // Where and how it was tested on this model; empty when untested.
     // Panel firmware revisions known for the G-SYNC key, by EDID manufacturer and product words ("E509:0D5A").
-    std::map<std::string, std::string> panel_firmware;
+    std::map<std::string, uint16_t> panel_firmware;
 };
 struct FanTable {
     std::string format = "RamFan1", cpu_up, cpu_down, cpu_duty, gpu_up, gpu_down, gpu_duty;

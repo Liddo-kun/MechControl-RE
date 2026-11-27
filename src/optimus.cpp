@@ -6,12 +6,9 @@
 #include <setupapi.h>
 #include <cfgmgr32.h>
 #include <devpkey.h>
-#include <wbemidl.h>
-#include <wrl/client.h>
-#include <winrt/base.h>
+#include "wmi.h"
 #include <algorithm>
 #include <charconv>
-#include <system_error>
 #include <variant>
 
 namespace mech::optimus {
@@ -227,12 +224,6 @@ std::string hex4(uint16_t v) {
     snprintf(text, sizeof text, "%04X", unsigned(v));
     return text;
 }
-std::optional<uint16_t> parse_hex4(std::string_view s) {
-    uint16_t v = 0;
-    auto [end, error] = std::from_chars(s.data(), s.data() + s.size(), v, 16);
-    if (s.size() != 4 || error != std::errc{} || end != s.data() + s.size()) return {};
-    return v;
-}
 std::string payload(const Ids& host, const Ids& gpu, const Panel& panel, std::optional<uint16_t> firmware) {
     std::string s;
     for (auto* ids : {&host, &gpu})
@@ -241,7 +232,6 @@ std::string payload(const Ids& host, const Ids& gpu, const Panel& panel, std::op
 }
 // The driver's 2022 "GSync Ready Platform" template (nvlddmkm.sys 621.24, status 0xA) and its payload cipher.
 std::string key_text(std::string_view name, std::string_view plain) {
-    if (name.size() != 20 || plain.size() != 44) throw std::invalid_argument("G-SYNC key name or payload size");
     auto text = "952468287716Genuine NVIDIA Certified GSync Ready Platform for " + std::string(name) + " - ";
     unsigned sum = 0;
     for (char c : name) sum += uint8_t(c);
@@ -299,19 +289,7 @@ bool adaptive_sync(std::span<const uint8_t> edid) {
 }
 
 namespace {
-using Microsoft::WRL::ComPtr;
-struct Com {
-    HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    ~Com() {
-        if (SUCCEEDED(hr)) CoUninitialize();
-    }
-};
-struct Bstr {
-    BSTR value;
-    Bstr(const wchar_t* s) : value(SysAllocString(s)) {}
-    ~Bstr() { SysFreeString(value); }
-    operator BSTR() const { return value; }
-};
+using namespace wmi;
 bool internal(DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY t) {
     return t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL || t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED ||
            t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED || t == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS;
@@ -347,20 +325,15 @@ std::optional<Panel> internal_panel() {
 }
 class Windows final : public Platform {
 public:
+    // Windows keeps the DSDT and every loaded SSDT under this key; GetSystemFirmwareTable returns only the first SSDT.
     Tables tables() override {
         Tables t;
-        constexpr DWORD acpi = 'ACPI', dsdt = 'TDSD'; // The provider big-endian, the table ID as its bytes read.
-        auto n = GetSystemFirmwareTable(acpi, dsdt, nullptr, 0);
-        if (!n) throw std::system_error(GetLastError(), std::system_category(), "Read DSDT");
-        t.dsdt.resize(n);
-        if (GetSystemFirmwareTable(acpi, dsdt, t.dsdt.data(), n) != n)
-            throw std::runtime_error("DSDT read changed size");
-        // GetSystemFirmwareTable returns only the first SSDT; Windows keeps every loaded one under this key.
         HKEY root = nullptr;
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\ACPI", 0, KEY_READ, &root) != ERROR_SUCCESS)
             throw std::runtime_error("Cannot open HKLM\\HARDWARE\\ACPI");
-        walk(root, t.ssdts);
+        walk(root, t);
         RegCloseKey(root);
+        if (t.dsdt.empty()) throw std::runtime_error("No DSDT under HKLM\\HARDWARE\\ACPI");
         return t;
     }
     std::optional<Ids> host_bridge() override {
@@ -441,23 +414,22 @@ public:
             Com com;
             auto [service, path] = brightness_object();
             if (!service) return {};
-            return int(call(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0));
+            return int(run(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0));
         } catch (const winrt::hresult_error& e) {
             throw std::runtime_error("Backlight WMI: " + winrt::to_string(e.message()));
         }
     }
     void set_brightness(int level) override {
-        if (level < 0 || level > 800) throw std::out_of_range("Backlight level must be 0-800");
         try {
             Com com;
             auto [service, path] = brightness_object();
             if (!service) throw std::runtime_error("The BIOS has no EC backlight method (NvWmiBrightness)");
             // The level first: the EC uses it as soon as it owns the backlight.
-            if (call(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 1, L"Level", uint32_t(level)))
+            if (run(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 1, L"Level", uint32_t(level)))
                 throw std::runtime_error("The BIOS refused the backlight level");
-            if (call(service.Get(), path, L"NvGetSetBrightnessSource", L"inArg0", 1, L"inArg1", 2))
+            if (run(service.Get(), path, L"NvGetSetBrightnessSource", L"inArg0", 1, L"inArg1", 2))
                 throw std::runtime_error("The BIOS refused to hand the backlight to the EC");
-            auto now = call(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0);
+            auto now = run(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0);
             if (now != uint32_t(level / 4 * 4)) throw std::runtime_error("Backlight level readback mismatch");
         } catch (const winrt::hresult_error& e) {
             throw std::runtime_error("Backlight WMI: " + winrt::to_string(e.message()));
@@ -465,7 +437,7 @@ public:
     }
 
 private:
-    static void walk(HKEY key, std::vector<Bytes>& out) {
+    static void walk(HKEY key, Tables& out) {
         for (DWORD i = 0;; ++i) {
             wchar_t name[256];
             DWORD count = 256, type = 0, size = 0;
@@ -474,9 +446,11 @@ private:
             if (s != ERROR_SUCCESS || type != REG_BINARY || size < 36) continue;
             Bytes b(size);
             count = 256;
-            if (RegEnumValueW(key, i, name, &count, nullptr, &type, b.data(), &size) == ERROR_SUCCESS &&
-                std::equal(b.begin(), b.begin() + 4, "SSDT"))
-                out.push_back(std::move(b));
+            if (RegEnumValueW(key, i, name, &count, nullptr, &type, b.data(), &size) != ERROR_SUCCESS) continue;
+            if (std::equal(b.begin(), b.begin() + 4, "SSDT"))
+                out.ssdts.push_back(std::move(b));
+            else if (std::equal(b.begin(), b.begin() + 4, "DSDT"))
+                out.dsdt = std::move(b);
         }
         for (DWORD i = 0;; ++i) {
             wchar_t name[256];
@@ -489,15 +463,7 @@ private:
         }
     }
     static std::pair<ComPtr<IWbemServices>, std::wstring> brightness_object() {
-        ComPtr<IWbemLocator> locator;
-        winrt::check_hresult(
-            CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&locator)));
-        ComPtr<IWbemServices> service;
-        winrt::check_hresult(
-            locator->ConnectServer(Bstr(L"ROOT\\WMI"), nullptr, nullptr, nullptr, 0, nullptr, nullptr, &service));
-        winrt::check_hresult(CoSetProxyBlanket(service.Get(), RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr,
-                                               RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr,
-                                               EOAC_NONE));
+        auto service = connect();
         ComPtr<IEnumWbemClassObject> rows;
         if (FAILED(service->ExecQuery(Bstr(L"WQL"), Bstr(L"SELECT InstanceName FROM NvWmiBrightness"),
                                       WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &rows)))
@@ -514,30 +480,18 @@ private:
         if (path.empty()) return {};
         return {service, path};
     }
-    static uint32_t call(IWbemServices* service, const std::wstring& path, const wchar_t* method, const wchar_t* first,
-                         uint32_t a, const wchar_t* second, uint32_t b) {
-        ComPtr<IWbemClassObject> cls, signature, input, output;
-        winrt::check_hresult(service->GetObject(Bstr(L"NvWmiBrightness"), 0, nullptr, &cls, nullptr));
-        winrt::check_hresult(cls->GetMethod(method, 0, &signature, nullptr));
-        winrt::check_hresult(signature->SpawnInstance(0, &input));
-        for (auto [name, value] : {std::pair{first, a}, std::pair{second, b}}) {
-            VARIANT v;
-            VariantInit(&v);
-            v.vt = VT_I4;
-            v.lVal = LONG(value);
-            winrt::check_hresult(input->Put(name, 0, &v, 0));
-        }
-        winrt::check_hresult(
-            service->ExecMethod(Bstr(path.c_str()), Bstr(method), 0, nullptr, input.Get(), &output, nullptr));
-        VARIANT v;
-        VariantInit(&v);
-        winrt::check_hresult(output->Get(L"Result", 0, &v, nullptr, nullptr));
-        VARIANT n;
-        VariantInit(&n);
-        auto hr = VariantChangeType(&n, &v, 0, VT_UI4);
-        VariantClear(&v);
-        winrt::check_hresult(hr);
-        return n.ulVal;
+    static uint32_t run(IWbemServices* service, const std::wstring& path, const wchar_t* method, const wchar_t* first,
+                        uint32_t a, const wchar_t* second, uint32_t b) {
+        auto put = [&](IWbemClassObject* input) {
+            for (auto [name, value] : {std::pair{first, a}, std::pair{second, b}}) {
+                VARIANT v;
+                VariantInit(&v);
+                v.vt = VT_I4;
+                v.lVal = LONG(value);
+                winrt::check_hresult(input->Put(name, 0, &v, 0));
+            }
+        };
+        return call(service, L"NvWmiBrightness", method, path.c_str(), put, L"Result");
     }
 };
 }

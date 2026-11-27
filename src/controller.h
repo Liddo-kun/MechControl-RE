@@ -410,12 +410,11 @@ private:
     void apply_temp_target(int celsius);
     config::Json temp_target_status();
     void optimus_start();
-    std::string gsync_payload(std::string& log);
     bool gsync_store(bool on, std::string& log);
     bool optimus_byte(std::string& log);
     void optimus_restart(const std::string& log);
-    config::Json gsync_status() const;
-    config::Json optimus_status() const;
+    config::Json optimus_status(bool wanted, const std::string& reason, const std::string& note) const;
+    bool backlight_live();
     config::Json backlight_status();
     nv::Api& vf_api();
     std::filesystem::path vf_directory() const;
@@ -458,12 +457,12 @@ private:
     VoltageOffset voltage_{.unavailable = "not read"}; // What the BIOS held when last read or written.
     std::string voltage_note_;
     std::unique_ptr<optimus::Platform> optimus_platform_;
-    bool gsync_offered_ = false;            // Fixed at startup: optimus::gsync_reason found nothing missing.
-    std::string gsync_reason_, gsync_note_; // Why it is not offered; the last outcome that needs a word.
-    optimus::Capability optimus_;
-    bool optimus_offered_ = false;              // Fixed at startup: the tables qualify and VEND reads 10DE.
-    std::string optimus_reason_, optimus_note_; // Why it is not offered; the last outcome that needs a word.
-    ULONGLONG optimus_at_ = 0;                  // The display-mode check after a resume.
+    // The G-SYNC key and Advanced Optimus: why each is not offered, fixed at startup and empty where it is; the last
+    // outcome that needs a word.
+    std::string gsync_reason_ = "no NVIDIA GPU found", gsync_note_, gsync_payload_;
+    std::string optimus_reason_ = "no NVIDIA GPU found", optimus_note_;
+    uint32_t dpmf_ = 0;        // The display-mode byte's address where Advanced Optimus is offered.
+    ULONGLONG optimus_at_ = 0; // The display-mode check after a resume.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.
     EcSession& session_;
     const config::Validation& features_;

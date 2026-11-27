@@ -187,35 +187,29 @@ awake and the NVIDIA adapter drives the active internal panel (checked at screen
 hybrid mode), it does a 1x1 Direct3D clear and read-back every 3 s for the first minute, so
 that Windows does not power the GPU down while a quick return is likely; held longer, the wake fails
 in another way. Before each tick it reads the GPU's power state from the PnP record and stops
-for the rest of that screen-off period if the GPU is not in D0 or the app was frozen; it also stops
-on Kernel-Power event 566 (going to sleep), since Modern Standby sends no suspend broadcast. The
-fault is waking a GPU that has just powered down, so it uses Direct3D only, the path reported safe,
-and the NVIDIA reads elsewhere skip a GPU outside D0. Direct3D and the event log API are delay-loaded.
+for the rest of that screen-off period if the GPU is not in D0 or the app was frozen. While it holds
+the GPU it also watches Kernel-Power event 566 (going to sleep) and stops on it, since Modern Standby
+sends no suspend broadcast. The fault is waking a GPU that has just powered down, so it uses Direct3D
+only, the path reported safe, and the NVIDIA reads elsewhere skip a GPU outside D0. Direct3D and the
+event log API are delay-loaded.
 `optimus.*` and `controller_optimus.cpp` are two independent opt-in settings for boards whose BIOS
-lacks them (re/notes/advanced_optimus.md); no profile names them, and the profile's `advancedOptimus`
-only records where they were tested and known panel firmware words.
-- The G-SYNC key (`gsyncKey` in `settings.json`) is offered with an NVIDIA GPU, readable host bridge,
-  GPU and panel EDID IDs, and a panel EDID (from the monitor's registry key) that declares adaptive
-  sync. It needs neither the display switch nor the Uniwill driver, so it shows in a dGPU-only BIOS
-  mode too. On, at startup if missing and from its check box, it writes `RMemNBSItable` in the NVIDIA
-  driver key; off deletes it. With the key goes `nv::display_entry`, the BIOS table entry of laptops
-  sold with G-SYNC, as one more `romOverride` record beside the unlock's (`nv::Power::display_entry`,
-  owned and restored like them); without it the driver shows a "G-SYNC test mode" text. The record
-  breaks the legacy image's byte sum, which the driver accepts and `nv::Bios::parse` allows for
-  this entry alone. Where the NVIDIA overrides are unavailable the key is written without it and
-  the box says so.
-- Advanced Optimus (`advancedOptimus`) reads the live ACPI tables (the DSDT and every SSDT under
-  `HKLM\HARDWARE\ACPI`) and is offered only where the display switch's SSDT is loaded, the DSDT has
-  the Uniwill driver's memory methods and a DPMF byte in system memory, and VEND reads 10DE four bytes
-  before it. On, at startup, from its check box and after a resume that reset it, it sets DPMF 3 -> 4
-  (`WriteGuard::display_mode`, the app's only memory write, read back).
+lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVIDIA GPU is present.
+The profile's `advancedOptimus` only records where they were tested and known panel firmware words.
+- The G-SYNC key (`gsyncKey`) needs readable host bridge, GPU and panel IDs and a panel EDID that
+  declares adaptive sync, not the display switch. It writes `RMemNBSItable` in the NVIDIA driver key
+  (off deletes it), and with it `nv::display_entry` as one more `romOverride` record beside the
+  unlock's (`nv::Power::display_entry`), which removes the driver's "G-SYNC test mode" text;
+  `nv::Bios::parse` allows the byte sum that record breaks. Without NVIDIA overrides the key goes alone.
+- Advanced Optimus (`advancedOptimus`) parses the DSDT and SSDTs under `HKLM\HARDWARE\ACPI` and needs
+  the switch's SSDT, the Uniwill driver's memory methods, a DPMF byte in system memory and VEND 10DE
+  before it. It sets DPMF 3 -> 4 (`WriteGuard::display_mode`, read back) at startup, from its check
+  box and after a resume that reset it.
 
-The driver reads both only when it starts, so a change restarts the GPU through `nv::restart_device`
-(the unlock's pnputil path), once for both at startup; a key already in place is not rewritten.
-Afterwards the delayed GPU check restores what a GPU restart resets. The NVIDIA driver reports the
-panel as external DisplayPort after a live switch, so the panel is found by its EDID IDs. Whenever DPMF reads 4 and NVIDIA
-drives the panel, whichever setting is on, the Power tab shows a backlight slider that calls the
-BIOS's `NvWmiBrightness` WMI methods (AWMI.WMAA: EC level `BLLV`, then source EC, `BLSC`).
+The driver reads both only when it starts, so a change restarts the GPU through `nv::restart_device`,
+once for both at startup, and the delayed GPU check restores what that resets. After a live switch
+the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
+DPMF reads 4 and NVIDIA drives the panel, the Power tab shows a backlight slider that calls the
+BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC, `BLSC`).
 `update.*` is the update notice on the About tab; it only reports a newer release and never downloads
 anything. With the daily check on (`checkForUpdates` in `settings.json`, on by default; the controller
 only stores it) a UI timer asks a minute after start, then a day after each check; a failed check is
