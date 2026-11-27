@@ -61,7 +61,6 @@ void GpuKeepAwake::enable(bool on) {
     if (on == enabled_) return;
     enabled_ = on;
     log_(on ? "GPU keep-awake on" : "GPU keep-awake off");
-    watch();
     update();
     if (!on) release();
 }
@@ -89,9 +88,13 @@ void GpuKeepAwake::topology() {
     panel_ = nvidiaPanel();
     if (!panel_) stop("the NVIDIA GPU no longer drives the panel");
 }
-// The subscription to the sleep event follows the setting.
-void GpuKeepAwake::watch() {
-    if (enabled_ && !subscription_) {
+void GpuKeepAwake::update() {
+    bool want = enabled_ && off_ && seenOn_ && !asleep_;
+    if (want && !active_) {
+        panel_ = nvidiaPanel();
+        if (!panel_)
+            return log_("GPU keep-awake: screen off; idle, because the NVIDIA GPU does not drive the internal panel");
+        // The sleep event, watched only while the GPU is held.
         subscription_ = EvtSubscribe(nullptr, nullptr, L"System",
                                      L"*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=566]"
                                      L" and EventData[Data[@Name='NextSessionType']='2']]",
@@ -99,17 +102,6 @@ void GpuKeepAwake::watch() {
         if (!subscription_)
             log_("GPU keep-awake: cannot watch for sleep (error " + std::to_string(GetLastError()) +
                  "); it relies on Windows freezing the app in sleep");
-    } else if (!enabled_ && subscription_) {
-        EvtClose(subscription_);
-        subscription_ = nullptr;
-    }
-}
-void GpuKeepAwake::update() {
-    bool want = enabled_ && off_ && seenOn_ && !asleep_;
-    if (want && !active_) {
-        panel_ = nvidiaPanel();
-        if (!panel_)
-            return log_("GPU keep-awake: screen off; idle, because the NVIDIA GPU does not drive the internal panel");
         active_ = true;
         failed_ = false;
         ticks_ = lastMs_ = longestMs_ = 0;
@@ -122,6 +114,8 @@ void GpuKeepAwake::update() {
 }
 void GpuKeepAwake::stop(const std::string& why) {
     active_ = false;
+    if (subscription_) EvtClose(subscription_);
+    subscription_ = nullptr;
     KillTimer(window_, tickTimer);
     SetTimer(window_, releaseTimer, releaseMs, nullptr); // Not now: leave the GPU alone while the screen comes back.
     // The timing and the power state (a read of Windows' device records) are there to diagnose a failed wake.

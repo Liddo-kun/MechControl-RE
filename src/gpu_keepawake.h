@@ -27,7 +27,6 @@ public:
 
 private:
     static std::optional<optimus::PanelAdapter> nvidiaPanel();
-    void watch();
     void update();
     void stop(const std::string& why);
     void tick();
