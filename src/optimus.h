@@ -1,5 +1,6 @@
 #pragma once
 #include "config_json.h"
+#include <windows.h>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -81,6 +82,14 @@ public:
     virtual void set_brightness(int level) = 0;
 };
 std::unique_ptr<Platform> windows_platform();
+// The adapter of the active display that shows the internal panel; empty when none does. Reads Windows' display
+// configuration only.
+struct PanelAdapter {
+    LUID adapter;
+    std::wstring instance; // The adapter's PnP device instance
+    bool nvidia() const { return _wcsnicmp(instance.c_str(), L"PCI\\VEN_10DE&", 13) == 0; }
+};
+std::optional<PanelAdapter> panel_adapter();
 // Why the G-SYNC key cannot be offered: no NVIDIA GPU, unreadable IDs or a panel without adaptive sync. Empty when it
 // can. Reads only, and needs neither the display switch nor the Uniwill driver.
 std::string gsync_reason(Platform&);

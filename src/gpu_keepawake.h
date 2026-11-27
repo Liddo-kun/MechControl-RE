@@ -1,4 +1,5 @@
 #pragma once
+#include "optimus.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -25,11 +26,7 @@ public:
     void timer(UINT_PTR id);
 
 private:
-    struct Panel {
-        LUID adapter;
-        std::wstring instance; // The adapter's PnP device instance, for its power state.
-    };
-    static std::optional<Panel> nvidiaPanel();
+    static std::optional<optimus::PanelAdapter> nvidiaPanel();
     void watch();
     void update();
     void stop(const std::string& why);
@@ -38,8 +35,8 @@ private:
     void release();
     HWND window_;
     std::function<void(const std::string&)> log_;
-    std::optional<Panel> panel_;
-    void* subscription_ = nullptr; // EVT_HANDLE of the Kernel-Power sleep event.
+    std::optional<optimus::PanelAdapter> panel_; // Checked at screen-off
+    void* subscription_ = nullptr;               // EVT_HANDLE of the Kernel-Power sleep event.
     bool enabled_ = false, off_ = false, seenOn_ = false, asleep_ = false, active_ = false, failed_ = false;
     ULONGLONG start_ = 0, last_ = 0; // Screen-off and the latest tick.
     unsigned ticks_ = 0;

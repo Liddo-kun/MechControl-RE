@@ -182,8 +182,9 @@ returns the remembered tune, which the tab shows when it opens and after a slot 
 `gpu_keepawake.*` is the opt-in GPU keep-awake (`gpuKeepAwake` in `settings.json`; the controller
 only stores it). It runs on the UI thread from the window's display, suspend, display-change and
 timer messages, because it must not share the worker's waits. While the screen is off, the PC is
-awake and the NVIDIA adapter drives the active internal panel (Windows display configuration, so
-not in hybrid mode), it does a 1x1 Direct3D clear and read-back every 3 s for the first minute, so
+awake and the NVIDIA adapter drives the active internal panel (checked at screen-off through
+`optimus::panel_adapter`, which also finds the panel after an Advanced Optimus live switch; not in
+hybrid mode), it does a 1x1 Direct3D clear and read-back every 3 s for the first minute, so
 that Windows does not power the GPU down while a quick return is likely; held longer, the wake fails
 in another way. Before each tick it reads the GPU's power state from the PnP record and stops
 for the rest of that screen-off period if the GPU is not in D0 or the app was frozen; it also stops

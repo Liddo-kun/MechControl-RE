@@ -339,6 +339,12 @@ std::optional<Panel> edid_ids(const DISPLAYCONFIG_PATH_INFO& path) {
     if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || !name.flags.edidIdsValid) return {};
     return Panel{name.edidManufactureId, name.edidProductCodeId};
 }
+std::optional<Panel> internal_panel() {
+    for (auto& p : display_paths(QDC_ALL_PATHS))
+        if (internal(p.targetInfo.outputTechnology))
+            if (auto ids = edid_ids(p)) return ids;
+    return {};
+}
 class Windows final : public Platform {
 public:
     Tables tables() override {
@@ -381,12 +387,7 @@ public:
         auto a = nv::Store::adapter();
         return a ? parse_pci(a->hardware) : std::nullopt;
     }
-    std::optional<Panel> panel() override {
-        for (auto& p : display_paths(QDC_ALL_PATHS))
-            if (internal(p.targetInfo.outputTechnology))
-                if (auto ids = edid_ids(p)) return ids;
-        return {};
-    }
+    std::optional<Panel> panel() override { return internal_panel(); }
     // From the monitor device's registry key, which Windows fills from the panel; the display configuration names
     // the device of each target. After a live switch the NVIDIA driver reports the panel as external DisplayPort, so
     // targets with the panel's EDID IDs count too. The longest copy wins: Windows also keeps a base block alone (128
@@ -424,26 +425,9 @@ public:
         }
         return best;
     }
-    // The NVIDIA driver reports the panel as external DisplayPort when it drives it after a live switch, so the
-    // active display is matched by the internal panel's EDID IDs, not by its connection type.
     std::optional<bool> panel_on_nvidia() override {
-        auto ids = panel();
-        for (auto& p : display_paths(QDC_ONLY_ACTIVE_PATHS)) {
-            if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
-            DISPLAYCONFIG_ADAPTER_NAME name{};
-            name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
-            name.header.size = sizeof name;
-            name.header.adapterId = p.targetInfo.adapterId;
-            wchar_t instance[MAX_DEVICE_ID_LEN]{};
-            ULONG size = sizeof instance;
-            DEVPROPTYPE type = 0;
-            if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
-                CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
-                                                  reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
-                return {};
-            return _wcsnicmp(instance, L"PCI\\VEN_10DE&", 13) == 0;
-        }
-        return {};
+        auto a = panel_adapter();
+        return a ? std::optional(a->nvidia()) : std::nullopt;
     }
     Bytes key() override { return nv::Store::nbsi_table(); }
     void set_key(const Bytes& table) override { nv::Store::set_nbsi_table(table); }
@@ -558,6 +542,27 @@ private:
 };
 }
 std::unique_ptr<Platform> windows_platform() { return std::make_unique<Windows>(); }
+// The NVIDIA driver reports the panel as external DisplayPort when it drives it after a live switch, so the active
+// display is matched by the internal panel's EDID IDs, not by its connection type.
+std::optional<PanelAdapter> panel_adapter() {
+    auto ids = internal_panel();
+    for (auto& p : display_paths(QDC_ONLY_ACTIVE_PATHS)) {
+        if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
+        DISPLAYCONFIG_ADAPTER_NAME name{};
+        name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
+        name.header.size = sizeof name;
+        name.header.adapterId = p.targetInfo.adapterId;
+        wchar_t instance[MAX_DEVICE_ID_LEN]{};
+        ULONG size = sizeof instance;
+        DEVPROPTYPE type = 0;
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+            CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
+                                              reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
+            return {};
+        return PanelAdapter{p.targetInfo.adapterId, instance};
+    }
+    return {};
+}
 std::string gsync_reason(Platform& p) {
     if (!p.gpu()) return "no NVIDIA GPU found";
     if (!p.host_bridge()) return "the chipset's (host bridge's) PCI IDs are unreadable";

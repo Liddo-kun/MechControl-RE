@@ -1,12 +1,8 @@
 #include "gpu_keepawake.h"
 #include "nvidia.h"
 #include <dxgi1_4.h>
-#include <cfgmgr32.h>
-#include <initguid.h>
-#include <devpkey.h>
 #include <winevt.h>
 #include <cstdio>
-#include <vector>
 
 // Works around an NVIDIA driver fault (seen on 610.62 to 621.24 with the NVIDIA GPU driving the panel): when the GPU
 // is powered up shortly after Windows powered it down, the display may not come back (driver reset, black
@@ -14,8 +10,8 @@
 // piece of work. This gives the GPU one trivial piece of Direct3D work every few seconds for the first holdMs after
 // the screen goes off, so a wake soon after screen-off finds the GPU awake. Ported from the standalone
 // GpuKeepAwake, which held the GPU for the whole screen-off period. Its rules:
-//   - It runs only when turned on, the NVIDIA GPU drives the internal panel (not hybrid mode), the screen is off and
-//     the PC is awake. Otherwise it holds no Direct3D device and no timer.
+//   - It runs only when turned on, the NVIDIA GPU drives the internal panel when the screen goes off (not hybrid
+//     mode), the screen is off and the PC is awake. Otherwise it holds no Direct3D device and no timer.
 //   - Screen off: one 1x1-pixel clear and read-back every tickMs, the first one tickMs after the screen-off notice,
 //     never at once. After a sleep, the stale screen-off notice arrives at wake-up just before screen-on, and the
 //     GPU must be left alone then.
@@ -55,51 +51,18 @@ GpuKeepAwake::~GpuKeepAwake() {
     KillTimer(window_, tickTimer);
     KillTimer(window_, releaseTimer);
 }
-// The NVIDIA adapter when it drives the active internal panel. Reads Windows' display configuration only.
-std::optional<GpuKeepAwake::Panel> GpuKeepAwake::nvidiaPanel() {
-    std::vector<DISPLAYCONFIG_PATH_INFO> paths;
-    std::vector<DISPLAYCONFIG_MODE_INFO> modes;
-    LONG result;
-    do {
-        UINT32 pathCount = 0, modeCount = 0;
-        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathCount, &modeCount) != ERROR_SUCCESS) return {};
-        paths.resize(pathCount);
-        modes.resize(modeCount);
-        result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathCount, paths.data(), &modeCount, modes.data(), nullptr);
-        paths.resize(pathCount);
-    } while (result == ERROR_INSUFFICIENT_BUFFER);
-    if (result != ERROR_SUCCESS) return {};
-    for (const auto& path : paths) {
-        auto technology = path.targetInfo.outputTechnology;
-        if (technology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL &&
-            technology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED &&
-            technology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED &&
-            technology != DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS)
-            continue;
-        DISPLAYCONFIG_ADAPTER_NAME name{};
-        name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
-        name.header.size = sizeof name;
-        name.header.adapterId = path.targetInfo.adapterId;
-        wchar_t instance[MAX_DEVICE_ID_LEN]{};
-        ULONG size = sizeof instance;
-        DEVPROPTYPE type = 0;
-        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
-            CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
-                                              reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
-            return {};
-        if (_wcsnicmp(instance, L"PCI\\VEN_10DE&", 13) != 0) return {}; // Hybrid: another GPU drives the panel.
-        return Panel{path.targetInfo.adapterId, instance};
-    }
-    return {};
+// The NVIDIA adapter when it drives the active internal panel; empty in hybrid mode. With Advanced Optimus the
+// NVIDIA driver moves the panel live, seconds after the GPU starts, so this is asked at screen-off.
+std::optional<optimus::PanelAdapter> GpuKeepAwake::nvidiaPanel() {
+    auto panel = optimus::panel_adapter();
+    return panel && panel->nvidia() ? panel : std::nullopt;
 }
 void GpuKeepAwake::enable(bool on) {
     if (on == enabled_) return;
     enabled_ = on;
-    panel_ = on ? nvidiaPanel() : std::nullopt;
-    log_(!on      ? "GPU keep-awake off"
-         : panel_ ? "GPU keep-awake on; the NVIDIA GPU drives the internal panel"
-                  : "GPU keep-awake on; idle, because the NVIDIA GPU does not drive the internal panel");
+    log_(on ? "GPU keep-awake on" : "GPU keep-awake off");
     watch();
+    update();
     if (!on) release();
 }
 void GpuKeepAwake::display(DWORD state) {
@@ -122,17 +85,13 @@ void GpuKeepAwake::goingToSleep() {
     update();
 }
 void GpuKeepAwake::topology() {
-    if (!enabled_) return;
-    auto panel = nvidiaPanel();
-    if (panel.has_value() != panel_.has_value())
-        log_(panel ? "GPU keep-awake: the NVIDIA GPU now drives the internal panel"
-                   : "GPU keep-awake: idle, because the NVIDIA GPU no longer drives the internal panel");
-    panel_ = std::move(panel);
-    watch();
+    if (!active_) return;
+    panel_ = nvidiaPanel();
+    if (!panel_) stop("the NVIDIA GPU no longer drives the panel");
 }
-// The subscription to the sleep event follows the panel check.
+// The subscription to the sleep event follows the setting.
 void GpuKeepAwake::watch() {
-    if (panel_ && !subscription_) {
+    if (enabled_ && !subscription_) {
         subscription_ = EvtSubscribe(nullptr, nullptr, L"System",
                                      L"*[System[Provider[@Name='Microsoft-Windows-Kernel-Power'] and EventID=566]"
                                      L" and EventData[Data[@Name='NextSessionType']='2']]",
@@ -140,15 +99,17 @@ void GpuKeepAwake::watch() {
         if (!subscription_)
             log_("GPU keep-awake: cannot watch for sleep (error " + std::to_string(GetLastError()) +
                  "); it relies on Windows freezing the app in sleep");
-    } else if (!panel_ && subscription_) {
+    } else if (!enabled_ && subscription_) {
         EvtClose(subscription_);
         subscription_ = nullptr;
     }
-    update();
 }
 void GpuKeepAwake::update() {
-    bool want = enabled_ && panel_ && off_ && seenOn_ && !asleep_;
+    bool want = enabled_ && off_ && seenOn_ && !asleep_;
     if (want && !active_) {
+        panel_ = nvidiaPanel();
+        if (!panel_)
+            return log_("GPU keep-awake: screen off; idle, because the NVIDIA GPU does not drive the internal panel");
         active_ = true;
         failed_ = false;
         ticks_ = lastMs_ = longestMs_ = 0;
@@ -157,10 +118,7 @@ void GpuKeepAwake::update() {
         SetTimer(window_, tickTimer, tickMs, nullptr); // First tick in tickMs, not now.
         log_("GPU keep-awake: screen off, holding the GPU awake");
     } else if (!want && active_)
-        stop(!enabled_ ? "turned off"
-             : !panel_ ? "the NVIDIA GPU no longer drives the panel"
-             : asleep_ ? "PC going to sleep"
-                       : "screen on");
+        stop(!enabled_ ? "turned off" : asleep_ ? "PC going to sleep" : "screen on");
 }
 void GpuKeepAwake::stop(const std::string& why) {
     active_ = false;
