@@ -83,6 +83,7 @@ enum Id {
     voltageOffsetId,
     voltageApplyId,
     gpuTargetId,
+    gsyncId,
     optimusId,
     backlightId,
     boostId = 300,
@@ -704,7 +705,8 @@ private:
         slider(0, voltageOffsetId, L"CPU core voltage offset", 0, 1, 0);
         button(0, voltageApplyId, L"Apply offset");
         check(0, coolerFlagId, L"Tell the EC a liquid cooler is connected");
-        check(0, optimusId, L"Advanced Optimus and G-SYNC (hidden display switch)");
+        check(0, gsyncId, L"G-SYNC on the laptop screen (driver key)");
+        check(0, optimusId, L"Advanced Optimus (hidden display switch)");
         slider(0, backlightId, L"Screen backlight (NVIDIA side)", 10, 100, 100);
         tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr,
@@ -1087,17 +1089,26 @@ private:
             note(
                 L"Switches the EC to its liquid-cooler fan and GPU tables and changes some hardware signals whose purpose is unknown. Does not lift custom or adapter limits.",
                 muted, ref(2));
-        // Only where the BIOS's tables qualify, or while the setting is on so that it can be turned off.
+        // Each only where its check passed, or while its setting is on so that it can be turned off.
+        bool gsync = expanded && advanced.value("gsyncKey", Json()).is_object();
+        if (gsync) s.y += ref(8);
+        s.check(gsyncId, gsync, font_);
+        if (gsync) {
+            note(
+                L"Stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key, where the BIOS has none. It only has an effect while the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of the display switch), and from the next GPU or Windows start. MechControl restarts the GPU only while Intel drives the screen. Not supported by the laptop maker.",
+                muted, ref(2));
+            note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
+        }
         bool optimus = expanded && advanced.value("advancedOptimus", Json()).is_object();
         if (optimus) s.y += ref(8);
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, with G-SYNC on the NVIDIA side, where the BIOS hides this. At every start MechControl sets a BIOS byte in memory and restarts the GPU while Intel drives the screen, and it stores a G-SYNC key in the NVIDIA driver's registry key. Not supported by the laptop maker: switching back to Intel can freeze the picture until Win+Ctrl+Shift+B, and the brightness keys do nothing on the NVIDIA side.",
+                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, where the BIOS hides this. At every start, and after a sleep that reset it, MechControl sets a BIOS byte in memory and restarts the GPU while Intel drives the screen. Not supported by the laptop maker: switching back to Intel can freeze the picture until Win+Ctrl+Shift+B, and the brightness keys do nothing on the NVIDIA side.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
-        s.slide(backlightId, s.columns({backlightId}, L"100 %"), optimus && backlightShown_);
+        s.slide(backlightId, s.columns({backlightId}, L"100 %"), expanded && backlightShown_);
         if (expanded) s.close();
         int liveTop = -1;
         if (nvidia) {
@@ -1787,8 +1798,11 @@ private:
             tip(reinterpret_cast<UINT_PTR>(get(dlppcId)), dlppcTip_, TTF_IDISHWND, TTM_UPDATETIPTEXTW);
         }
         // Text that changes the layout relays out the page; live readings only repaint the table.
+        const auto& shown = state_.value("advanced", Json::object());
         auto key = cpuNote_ + L'\n' + cpuPreset_ + L'\n' + powerHint_ + L'\n' + liveReason_ + L'\n' +
-                   text(get(unlockId)) + L'\n' + bypassText_ + L'\n' + voltageText_ +
+                   text(get(unlockId)) + L'\n' + bypassText_ + L'\n' + voltageText_ + L'\n' +
+                   (shown.value("gsyncKey", Json()).is_object() ? gsyncText_ : L"-") + L'\n' +
+                   (shown.value("advancedOptimus", Json()).is_object() ? optimusText_ : L"-") +
                    std::to_wstring(int(advanced_) + 4 * offered + 16 * tempTargetShown() +
                                    8 * state_.value("advanced", Json::object())
                                            .value("voltageOffset", Json::object())
@@ -2382,14 +2396,22 @@ private:
             break;
         }
         case dlppcId: request(DlppcApply{checked(id)}); break;
+        case gsyncId:
         case optimusId: {
             bool on = checked(id);
             updating_ = true;
             SendMessageW(get(id), BM_SETCHECK, on ? BST_UNCHECKED : BST_CHECKED, 0);
             updating_ = false; // The result rebinds it.
-            if (!on ||
+            if (id == gsyncId) {
+                if (!on ||
+                    confirm(
+                        L"Turn on G-SYNC for the laptop screen?\n\nMechControl stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key. Nothing is flashed. The driver reads it when the GPU starts: while Intel drives the screen MechControl restarts the GPU now (the screen may blink and GPU applications may close); while the NVIDIA GPU drives it, restart Windows. Turning it off removes the key.\n\nThe laptop maker does not support this.",
+                        L"G-SYNC key"))
+                    request(GsyncKeyApply{on});
+            } else if (
+                !on ||
                 confirm(
-                    L"Turn on Advanced Optimus and G-SYNC?\n\nMechControl writes a BIOS byte in memory at every start and after sleep, restarts the GPU while Intel drives the screen (the screen may blink and GPU applications may close), and stores a G-SYNC key in the NVIDIA driver's registry key. Nothing is flashed. Turning it off removes the key; the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel can freeze the picture until Win+Ctrl+Shift+B. Do not restart the GPU yourself while the NVIDIA GPU drives the screen: the screen stays black until Windows restarts.",
+                    L"Turn on Advanced Optimus?\n\nMechControl writes a BIOS byte in memory at every start and after sleep and restarts the GPU while Intel drives the screen (the screen may blink and GPU applications may close). Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel can freeze the picture until Win+Ctrl+Shift+B. Do not restart the GPU yourself while the NVIDIA GPU drives the screen: the screen stays black until Windows restarts.",
                     L"Advanced Optimus"))
                 request(AdvancedOptimusApply{on});
             break;
@@ -2741,19 +2763,24 @@ private:
             if (offset.value("available", false))
                 value(voltageOffsetId, offset.value("millivolts", 0), 0, offset.value("max", 0));
             voltageText_ = w(offset.value("note", std::string{}));
-            auto optimus = advanced.value("advancedOptimus", Json());
-            if (optimus.is_object()) {
-                bool available = optimus.value("available", false), on = optimus.value("enabled", false);
-                checked(optimusId, on);
-                enable(optimusId, available || on);
-                auto tested = w(optimus.value("tested", std::string{})), note = w(optimus.value("note", std::string{}));
-                optimusError_ = !available || !note.empty();
-                optimusText_ = !available        ? L"Unavailable: " + w(optimus.value("reason", std::string{})) + L"."
-                               : !note.empty()   ? note
-                               : !tested.empty() ? L"Tested on " + tested + L"."
-                                                 : std::wstring(L"Not tested on this model.");
-            }
-            // The EC backlight, while the NVIDIA GPU drives the screen under Advanced Optimus.
+            // The G-SYNC key and Advanced Optimus: the box, and why it is unavailable, the last outcome or where it
+            // was tested.
+            auto display = [&](const char* name, int id, std::wstring& text, bool& error) {
+                auto f = advanced.value(name, Json());
+                if (!f.is_object()) return;
+                bool available = f.value("available", false), on = f.value("enabled", false);
+                checked(id, on);
+                enable(id, available || on);
+                auto tested = w(f.value("tested", std::string{})), note = w(f.value("note", std::string{}));
+                error = !available || !note.empty();
+                text = !available        ? L"Unavailable: " + w(f.value("reason", std::string{})) + L"."
+                       : !note.empty()   ? note + (note.ends_with(L".") ? L"" : L".")
+                       : !tested.empty() ? L"Tested on " + tested + L"."
+                                         : std::wstring(L"Not tested on this model.");
+            };
+            display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
+            display("advancedOptimus", optimusId, optimusText_, optimusError_);
+            // The EC backlight, while the NVIDIA GPU drives the screen in the Dynamic display mode.
             auto light = state_.value("backlight", Json());
             bool shown = light.is_object() && light.contains("percent");
             if (shown) value(backlightId, std::clamp(light["percent"].get<int>(), 10, 100), 10, 100);
@@ -3842,8 +3869,9 @@ private:
     std::map<int, int> detectedMa_;
     std::wstring cpuNote_, cpuPreset_, powerHint_, liveReason_, powerKey_, dlppcTip_, bypassText_, voltageText_;
     bool bypassError_ = false; // The bypass status reports a failure to clear.
-    std::wstring optimusText_; // Advanced Optimus: why it is unavailable, the last outcome or where it was tested.
-    bool optimusError_ = false, backlightShown_ = false;
+    // The G-SYNC key and Advanced Optimus: why each is unavailable, its last outcome or where it was tested.
+    std::wstring gsyncText_, optimusText_;
+    bool gsyncError_ = false, optimusError_ = false, backlightShown_ = false;
     bool advanced_ = false;
     std::map<int, Support> support_;
     std::set<int> primary_;

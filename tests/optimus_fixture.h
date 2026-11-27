@@ -40,11 +40,29 @@ inline mech::optimus::Tables tables(bool switching = true, bool memory = true, u
     t.ssdts = {header("SSDT", "Cpu0Ist "), ssdt};
     return t;
 }
+// A synthetic EDID (not a real panel's): a base block, a CTA-861 block with a colorimetry block, and a DisplayID 2.0
+// block holding a timing block before the Adaptive-Sync block (48-300 Hz) when adaptive.
+inline Bytes edid(bool adaptive = true) {
+    Bytes e(384, 0);
+    std::copy_n("\x00\xFF\xFF\xFF\xFF\xFF\xFF\x00", 8, e.begin());
+    e[126] = 2;
+    auto cta = e.begin() + 128;
+    std::copy_n("\x02\x03\x08\x00\xE3\x05\x80\x80", 8, cta);
+    auto id = e.begin() + 256;
+    Bytes blocks{0x22, 0x00, 0x04, 1, 2, 3, 4};
+    if (adaptive) blocks.insert(blocks.end(), {0x2B, 0x00, 0x06, 0x27, 0x00, 0x30, 0x2B, 0x01, 0x00});
+    id[0] = 0x70;
+    id[1] = 0x20;
+    id[2] = uint8_t(blocks.size());
+    std::copy(blocks.begin(), blocks.end(), id + 5);
+    return e;
+}
 struct Platform : mech::optimus::Platform {
     mech::optimus::Tables acpi = optimus_fixture::tables();
     std::optional<mech::optimus::Ids> host = mech::optimus::Ids{0x8086, 0x7D1C, 0x1D05, 0x5000},
                                       adapter = mech::optimus::Ids{0x10DE, 0x2C18, 0x1D05, 0x6040};
     std::optional<mech::optimus::Panel> screen = mech::optimus::Panel{0xE509, 0x0D5A};
+    Bytes screen_edid = optimus_fixture::edid();
     std::optional<bool> on_nvidia = false;
     Bytes stored;
     int key_writes = 0, restarts = 0;
@@ -54,6 +72,7 @@ struct Platform : mech::optimus::Platform {
     std::optional<mech::optimus::Ids> host_bridge() override { return host; }
     std::optional<mech::optimus::Ids> gpu() override { return adapter; }
     std::optional<mech::optimus::Panel> panel() override { return screen; }
+    Bytes panel_edid() override { return screen_edid; }
     std::optional<bool> panel_on_nvidia() override { return on_nvidia; }
     Bytes key() override { return stored; }
     void set_key(const Bytes& b) override {

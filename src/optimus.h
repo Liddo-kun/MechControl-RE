@@ -8,9 +8,11 @@
 // display switch's ACPI table in hybrid mode but leaves its mode byte DPMF at 3, so the NVIDIA driver offers no live
 // switch. With DPMF at 4 when the driver starts, it does. The byte is in system memory, reset by the BIOS at every
 // Windows start, and reachable through the Uniwill driver's memory calls (WriteGuard::display_mode).
-// G-SYNC needs a "GSync Ready Platform" key naming the host bridge, GPU and panel, which these BIOSes lack. The key
-// is not a signature: its IDs are hidden by a cipher seeded from a name. The NVIDIA driver reads the registry value
-// RMemNBSItable in its key before it asks the BIOS, so the key built here goes there.
+// G-SYNC on the laptop panel needs a "GSync Ready Platform" key naming the host bridge, GPU and panel, which many
+// BIOSes lack. The key is not a signature: its IDs are hidden by a cipher seeded from a name. The NVIDIA driver reads
+// the registry value RMemNBSItable in its key before it asks the BIOS, so the key built here goes there. It is
+// independent of the display switch: it matters wherever the NVIDIA GPU drives an adaptive-sync panel, also in a
+// BIOS's dGPU-only mode.
 namespace mech {
 class EcTransport;
 }
@@ -55,6 +57,10 @@ Bytes glob(std::string_view text);   // FNV-1a 64 hash, "KV", size, version 1, t
 Bytes nbsi_table(const Bytes& glob); // The RMemNBSItable value: an NBSI directory holding the one glob
 std::string hex4(uint16_t);          // "0D5A"
 std::optional<uint16_t> parse_hex4(std::string_view);
+// Whether an EDID declares adaptive sync: a DisplayID 2.x Adaptive-Sync data block (tag 0x2B, how eDP panels declare
+// it) or a CTA-861 vendor block with AMD's OUI 00001A (FreeSync). A range-limits descriptor alone is not taken as one,
+// because fixed-rate panels carry it too.
+bool adaptive_sync(std::span<const uint8_t> edid);
 
 // The Windows side, injected by the checks.
 class Platform {
@@ -64,6 +70,7 @@ public:
     virtual std::optional<Ids> host_bridge() = 0;      // PCI 00:00.0
     virtual std::optional<Ids> gpu() = 0;              // The NVIDIA display adapter
     virtual std::optional<Panel> panel() = 0;          // The internal panel
+    virtual Bytes panel_edid() = 0;                    // The internal panel's EDID as Windows keeps it; empty if unread
     virtual std::optional<bool> panel_on_nvidia() = 0; // Empty when no active display shows the internal panel
     virtual Bytes key() = 0;                           // RMemNBSItable; empty when absent
     virtual void set_key(const Bytes&) = 0;            // Empty deletes the value
@@ -74,6 +81,9 @@ public:
     virtual void set_brightness(int level) = 0;
 };
 std::unique_ptr<Platform> windows_platform();
+// Why the G-SYNC key cannot be offered: no NVIDIA GPU, unreadable IDs or a panel without adaptive sync. Empty when it
+// can. Reads only, and needs neither the display switch nor the Uniwill driver.
+std::string gsync_reason(Platform&);
 // The diagnostic report's section: what the check sees, the bytes around DPMF, the IDs, whether the key is in place
 // and the backlight level. Reads only.
 config::Json diagnostic(EcTransport&, Platform&);

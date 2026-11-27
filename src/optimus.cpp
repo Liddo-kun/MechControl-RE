@@ -284,6 +284,24 @@ Bytes nbsi_table(const Bytes& g) {
     t.insert(t.end(), g.begin(), g.end());
     return t;
 }
+bool adaptive_sync(std::span<const uint8_t> edid) {
+    for (size_t at = 128; at + 128 <= edid.size(); at += 128) {
+        auto x = edid.subspan(at, 128);
+        if (x[0] == 0x70 && x[1] >= 0x20) { // DisplayID 2.x: data blocks from byte 5, x[2] bytes of them
+            size_t end = std::min<size_t>(5 + x[2], 127);
+            for (size_t i = 5; i + 3 <= end && x[i]; i += 3 + x[i + 2])
+                if (x[i] == 0x2B && x[i + 2] >= 6 && i + 3 + x[i + 2] <= end) return true;
+        } else if (x[0] == 0x02 && x[1] >= 3) { // CTA-861: data blocks from byte 4 up to the DTD offset x[2]
+            size_t end = std::min<size_t>(x[2], 127);
+            for (size_t i = 4; i < end; i += 1 + (x[i] & 0x1F)) {
+                size_t length = x[i] & 0x1F;
+                if (x[i] >> 5 == 3 && length >= 3 && i + 3 < end && x[i + 1] == 0x1A && x[i + 2] == 0 && x[i + 3] == 0)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
 
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -373,6 +391,43 @@ public:
             if (internal(p.targetInfo.outputTechnology))
                 if (auto ids = edid_ids(p)) return ids;
         return {};
+    }
+    // From the monitor device's registry key, which Windows fills from the panel; the display configuration names
+    // the device of each target. After a live switch the NVIDIA driver reports the panel as external DisplayPort, so
+    // targets with the panel's EDID IDs count too. The longest copy wins: Windows also keeps a base block alone (128
+    // bytes, without the extension blocks that declare adaptive sync) for the panel.
+    Bytes panel_edid() override {
+        auto ids = panel();
+        Bytes best;
+        for (auto& p : display_paths(QDC_ALL_PATHS)) {
+            if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
+            DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+            name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+            name.header.size = sizeof name;
+            name.header.adapterId = p.targetInfo.adapterId;
+            name.header.id = p.targetInfo.id;
+            if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || !name.monitorDevicePath[0]) continue;
+            wchar_t instance[MAX_DEVICE_ID_LEN]{};
+            ULONG size = sizeof instance;
+            DEVPROPTYPE type = 0;
+            DEVINST node = 0;
+            HKEY key = nullptr;
+            if (CM_Get_Device_Interface_PropertyW(name.monitorDevicePath, &DEVPKEY_Device_InstanceId, &type,
+                                                  reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS ||
+                CM_Locate_DevNodeW(&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS ||
+                CM_Open_DevNode_Key(node, KEY_READ, 0, RegDisposition_OpenExisting, &key, CM_REGISTRY_HARDWARE) !=
+                    CR_SUCCESS)
+                continue;
+            Bytes edid(4096);
+            DWORD length = DWORD(edid.size()), kind = 0;
+            auto read = RegQueryValueExW(key, L"EDID", nullptr, &kind, edid.data(), &length);
+            RegCloseKey(key);
+            if (read == ERROR_SUCCESS && kind == REG_BINARY && length >= 128 && length > best.size()) {
+                edid.resize(length);
+                best = std::move(edid);
+            }
+        }
+        return best;
     }
     // The NVIDIA driver reports the panel as external DisplayPort when it drives it after a live switch, so the
     // active display is matched by the internal panel's EDID IDs, not by its connection type.
@@ -508,6 +563,13 @@ private:
 };
 }
 std::unique_ptr<Platform> windows_platform() { return std::make_unique<Windows>(); }
+std::string gsync_reason(Platform& p) {
+    if (!p.gpu()) return "no NVIDIA GPU found";
+    if (!p.host_bridge()) return "the chipset's (host bridge's) PCI IDs are unreadable";
+    if (!p.panel()) return "no internal panel with EDID IDs found";
+    if (!adaptive_sync(p.panel_edid())) return "the internal panel's EDID does not declare adaptive sync";
+    return {};
+}
 config::Json diagnostic(EcTransport& ec, Platform& p) {
     using config::Json;
     Json j = Json::object();
@@ -544,6 +606,11 @@ config::Json diagnostic(EcTransport& ec, Platform& p) {
         auto panel = p.panel();
         return panel ? Json(hex4(panel->manufacturer) + ":" + hex4(panel->product)) : Json(nullptr);
     });
+    reading("panelEdid", [&] {
+        auto edid = p.panel_edid();
+        return Json{{"bytes", edid.size()}, {"adaptiveSync", adaptive_sync(edid)}};
+    });
+    reading("gsyncReason", [&] { return Json(gsync_reason(p)); });
     reading("panelOnNvidia", [&] { return config::nullable(p.panel_on_nvidia()); });
     reading("keyBytes", [&] { return Json(p.key().size()); });
     reading("backlightLevel", [&] { return config::nullable(p.brightness()); });

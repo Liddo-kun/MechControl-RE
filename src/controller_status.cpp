@@ -314,7 +314,7 @@ Json Controller::fans_status() {
             {"gpuTempC", s.gpu_temp.value_or(0)}};
 }
 // Owned state only, no EC reads: the bypass, the live liquid cooler flag, the voltage offset the BIOS held when it
-// was last read or written and Advanced Optimus.
+// was last read or written, the G-SYNC key and Advanced Optimus.
 Json Controller::advanced_status() const {
     return {{"voltageOffset",
              {{"available", voltage_.unavailable.empty()},
@@ -328,6 +328,7 @@ Json Controller::advanced_status() const {
               {"clearing", bypass_clearing_},
               {"status", bypass_status_}}},
             {"coolerFlag", {{"available", session_.hardware.liquid_cooling()}, {"connected", cooler_flag_}}},
+            {"gsyncKey", gsync_status()},
             {"advancedOptimus", optimus_status()}};
 }
 Json Controller::status() {

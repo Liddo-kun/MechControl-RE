@@ -106,7 +106,8 @@ struct Settings {
     bool ac_auto_boot = false;     // Keeps the EC's AC auto boot bit set; see Controller::ensure_auto_boot.
     bool update_check = true;      // The UI asks GitHub for the latest release once a day; see update.h.
     bool vf_intro = true;          // The V/F Curve tab's intro card, until it is hidden.
-    bool advanced_optimus = false; // Opt-in; see Controller::optimus_apply.
+    bool gsync_key = false;        // Opt-in; see Controller::run(const GsyncKeyApply&).
+    bool advanced_optimus = false; // Opt-in; see Controller::run(const AdvancedOptimusApply&).
     ThermalState thermal;
 };
 #define MECH_JSON(Type)                 \
@@ -146,6 +147,7 @@ public:
     void set_ac_auto_boot(bool enabled);
     void set_update_check(bool enabled);
     void set_vf_intro(bool open);
+    void set_gsync_key(bool enabled);
     void set_advanced_optimus(bool enabled);
     void rename(int slot, const std::string& name);
     void clear(int slot);

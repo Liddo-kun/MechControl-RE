@@ -151,13 +151,25 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
               text(get(voltageOffsetId + 1000)) == L"-48 mV",
           "an offered voltage offset shows the BIOS's request and range");
     capture(L"power-voltage");
-    // Advanced Optimus as the controller presents it on a qualifying BIOS, with the NVIDIA GPU on the panel.
+    // A panel with adaptive sync on a board without the display switch: the G-SYNC box alone.
+    offered["gsyncKey"] = {{"available", true}, {"reason", ""}, {"enabled", false}, {"tested", ""}, {"note", ""}};
+    presentation(Json{{"advanced", offered}}, false);
+    check(IsWindowVisible(get(gsyncId)) && !checked(gsyncId) && !IsWindowVisible(get(optimusId)) &&
+              !IsWindowVisible(get(backlightId)),
+          "the G-SYNC key shows without Advanced Optimus");
+    // Both as the controller presents them on a qualifying BIOS, with the NVIDIA GPU on the panel.
+    offered["gsyncKey"]["enabled"] = true;
+    offered["gsyncKey"]["tested"] = "X6AR55xY";
     offered["advancedOptimus"] = {
         {"available", true}, {"reason", ""}, {"enabled", true}, {"tested", "X6AR55xY"}, {"note", ""}};
     presentation(Json{{"advanced", offered}, {"backlight", {{"percent", 60}}}}, false);
-    check(IsWindowVisible(get(optimusId)) && checked(optimusId) && IsWindowVisible(get(backlightId)) &&
-              number(backlightId) == 60 && text(get(backlightId + 1000)) == L"60 %",
-          "Advanced Optimus shows its check box and, with the NVIDIA GPU on the panel, the backlight slider");
+    RECT g{}, o{};
+    GetWindowRect(get(gsyncId), &g);
+    GetWindowRect(get(optimusId), &o);
+    check(IsWindowVisible(get(gsyncId)) && checked(gsyncId) && IsWindowVisible(get(optimusId)) && checked(optimusId) &&
+              g.top < o.top && IsWindowVisible(get(backlightId)) && number(backlightId) == 60 &&
+              text(get(backlightId + 1000)) == L"60 %",
+          "G-SYNC shows above Advanced Optimus and, with the NVIDIA GPU on the panel, the backlight slider");
     capture(L"power-optimus");
     bottom(false);
     SendMessageW(get(coolerFlagId), BM_SETCHECK, BST_CHECKED, 0);
@@ -473,16 +485,17 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     yes();
     SendMessageW(vfRoot, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(vfButton(L"Apply to GPU")));
     vfWait(L"Applied to the GPU\nApplied (");
-    check(vfText().find(L"1 Afterburner Style OC offset, Memory OC).\nReadback matches this tab") != std::wstring::npos &&
+    check(vfText().find(L"1 Afterburner Style OC offset, Memory OC).\nReadback matches this tab") !=
+                  std::wstring::npos &&
               vfText().find(L"\nMemory OC on the GPU: +500 MHz.") != std::wstring::npos,
           "after Apply and the driver's settling, the readback matches the calculation, the offset and Memory OC");
     target_ = 4;
     command(saveId, BN_CLICKED);
     wait([&] { return !busy_ && std::filesystem::exists(directory / L"userprofile_4.json"); });
     auto vfSaved = read_json(directory / L"userprofile_4.json")["gpu"]["vfCurve"];
-    check(vfSaved["tune"]["global"] == 30 && vfSaved["tune"]["pp"].size() == 1 && !vfSaved["tune"].contains("showNew") &&
-              !vfSaved["curve"]["records"].empty() && vfSaved["tune"]["mem"] == 500 &&
-              vfSaved["curve"]["memoryOffsetKhz"] == 500000,
+    check(vfSaved["tune"]["global"] == 30 && vfSaved["tune"]["pp"].size() == 1 &&
+              !vfSaved["tune"].contains("showNew") && !vfSaved["curve"]["records"].empty() &&
+              vfSaved["tune"]["mem"] == 500 && vfSaved["curve"]["memoryOffsetKhz"] == 500000,
           "the profile bar's Save stores the applied V/F curve with the tune, without what the chart shows");
     // A profile from before Memory OC leaves the GPU's memory offset alone, and the tab shows the GPU's in place of
     // the unapplied one.
@@ -501,8 +514,8 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     auto structureLink = FindWindowExW(vfPanel, numbersLink, WC_LINK, nullptr);
     auto numbers = FindWindowExW(vfPanel, nullptr, L"MechControl.Native.VfNumbers", nullptr);
     auto structure = FindWindowExW(vfPanel, numbers, L"MechControl.Native.VfNumbers", nullptr);
-    for (auto [show, table, name] : {std::tuple(numbersLink, numbers, L"vf-curve-numbers"),
-                                     {structureLink, structure, L"vf-curve-structure"}}) {
+    for (auto [show, table, name] :
+         {std::tuple(numbersLink, numbers, L"vf-curve-numbers"), {structureLink, structure, L"vf-curve-structure"}}) {
         NMHDR click{show, 0, UINT(NM_CLICK)};
         SendMessageW(vfPanel, WM_NOTIFY, 0, reinterpret_cast<LPARAM>(&click));
         auto top = [&] {
@@ -537,10 +550,12 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     SendMessageW(vfPanel, WM_HSCROLL, MAKEWPARAM(TB_THUMBPOSITION, 8), reinterpret_cast<LPARAM>(track));
     request(SlotLoad{4});
     vfWait(L"Applied to the GPU\nGPU now: ");
-    check(SendMessageW(track, TBM_GETPOS, 0, 0) == 12 && vfText().find(L"Readback matches this tab") != std::wstring::npos &&
-              SendMessageW(memory, TBM_GETPOS, 0, 0) == 50 &&
-              vfText().find(L"\nMemory OC on the GPU: +500 MHz.") != std::wstring::npos,
-          "loading a profile writes its V/F curve with Memory OC and the tab shows the profile's settings and readback");
+    check(
+        SendMessageW(track, TBM_GETPOS, 0, 0) == 12 &&
+            vfText().find(L"Readback matches this tab") != std::wstring::npos &&
+            SendMessageW(memory, TBM_GETPOS, 0, 0) == 50 &&
+            vfText().find(L"\nMemory OC on the GPU: +500 MHz.") != std::wstring::npos,
+        "loading a profile writes its V/F curve with Memory OC and the tab shows the profile's settings and readback");
     // Closed to the tray just after a change, while the slider bars are still being worked out: once the bars' timer
     // has seen the hidden window, nothing of the tab runs.
     SendMessageW(track, TBM_SETPOS, TRUE, 4);

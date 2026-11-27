@@ -68,6 +68,23 @@ void advanced_optimus() {
     auto cut = optimus_fixture::tables();
     cut.dsdt.resize(cut.dsdt.size() - 3);
     check(!o::inspect(cut).dpmf, "a truncated field list is not read past the table");
+    auto e = optimus_fixture::edid();
+    auto freesync = optimus_fixture::edid(false);
+    std::copy_n("\x02\x03\x0C\x00\x63\x1A\x00\x00", 8, freesync.begin() + 128); // vendor block, AMD's OUI
+    auto overrun = e;
+    overrun[256 + 5 + 7 + 2] = 0x40; // the Adaptive-Sync block claims more bytes than the section has
+    check(o::adaptive_sync(e) && o::adaptive_sync(freesync) && !o::adaptive_sync(optimus_fixture::edid(false)) &&
+              !o::adaptive_sync(Bytes(e.begin(), e.begin() + 128)) && !o::adaptive_sync(overrun),
+          "adaptive sync is a DisplayID Adaptive-Sync block or AMD's vendor block, not a base block alone");
+    optimus_fixture::Platform p;
+    check(o::gsync_reason(p).empty(), "the G-SYNC key is offered without the switch tables being consulted");
+    p.acpi = optimus_fixture::tables(false);
+    p.screen_edid = optimus_fixture::edid(false);
+    auto no_sync = o::gsync_reason(p);
+    p.screen_edid = e;
+    p.adapter.reset();
+    check(no_sync.find("adaptive sync") != std::string::npos && !o::gsync_reason(p).empty(),
+          "a panel without adaptive sync or a machine without an NVIDIA GPU is not offered the key");
 }
 // Structural ROM from the source BiosFixture, not an OEM image.
 struct Fixture {

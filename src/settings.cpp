@@ -235,9 +235,10 @@ void to_json(Json& j, const ThermalState& v) {
     OPT("LastTrip", last_trip);
 }
 void to_json(Json& j, const Settings& v) {
-    j = {{"lastProfile", v.last_slot},    {"disableDlppc", v.disable_dlppc},       {"gpuKeepAwake", v.gpu_keep_awake},
-         {"chargeLimit", v.charge_limit}, {"acAutoBoot", v.ac_auto_boot},          {"checkForUpdates", v.update_check},
-         {"vfIntroShown", v.vf_intro},    {"advancedOptimus", v.advanced_optimus}, {"thermalProtection", v.thermal}};
+    j = {{"lastProfile", v.last_slot},    {"disableDlppc", v.disable_dlppc}, {"gpuKeepAwake", v.gpu_keep_awake},
+         {"chargeLimit", v.charge_limit}, {"acAutoBoot", v.ac_auto_boot},    {"checkForUpdates", v.update_check},
+         {"vfIntroShown", v.vf_intro},    {"gsyncKey", v.gsync_key},         {"advancedOptimus", v.advanced_optimus},
+         {"thermalProtection", v.thermal}};
     j["profileNames"] = Json::array();
     for (const auto& n : v.names) j["profileNames"].push_back(nullable(n));
 }
@@ -349,6 +350,7 @@ void ProfileStore::load_settings() {
             read_field(root, "acAutoBoot", s.ac_auto_boot);
             read_field(root, "checkForUpdates", s.update_check);
             read_field(root, "vfIntroShown", s.vf_intro);
+            read_field(root, "gsyncKey", s.gsync_key);
             read_field(root, "advancedOptimus", s.advanced_optimus);
             if (auto i = root.find("thermalProtection"); i != root.end()) {
                 object(*i);
@@ -460,6 +462,16 @@ void ProfileStore::set_update_check(bool value) {
         save_settings();
     } catch (...) {
         settings_.update_check = old;
+        throw;
+    }
+}
+void ProfileStore::set_gsync_key(bool value) {
+    bool old = settings_.gsync_key;
+    settings_.gsync_key = value;
+    try {
+        save_settings();
+    } catch (...) {
+        settings_.gsync_key = old;
         throw;
     }
 }

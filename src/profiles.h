@@ -40,7 +40,8 @@ struct EcBypass {
     std::string value;
     std::vector<std::pair<EcVersion, EcVersion>> ec_versions; // Inclusive ranges from "M.m" or "M.m-M.m".
 };
-// Advanced Optimus (optimus.h) is offered wherever the live ACPI tables qualify; this only records model knowledge.
+// The G-SYNC key and Advanced Optimus (optimus.h) are offered wherever the live checks pass; this only records model
+// knowledge for both.
 struct AdvancedOptimus {
     std::string tested; // Where and how it was tested on this model; empty when untested.
     // Panel firmware revisions known for the G-SYNC key, by EDID manufacturer and product words ("E509:0D5A").
