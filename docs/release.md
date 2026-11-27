@@ -120,7 +120,10 @@ the NVIDIA driver's registry key, for laptops whose BIOS has none. It appears wi
 and a screen that declares adaptive sync, in any BIOS display mode. It only has an effect while
 the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of Advanced Optimus), from the next
 GPU or Windows start: MechControl restarts the GPU when you change it (the screen blinks). Turning
-it off removes the key the same way.
+it off removes the key the same way. With the key it adds one entry to the GPU BIOS as the driver
+loads it (a driver registry record like the GPU unlock's), which laptops sold with G-SYNC have;
+without it the driver shows a red "G-SYNC test mode" text on the screen. Where MechControl's NVIDIA
+controls are unavailable it cannot add the entry and says so under the box.
 
 **Advanced Optimus** is for laptops whose BIOS has the display switch but hides it. With it on,
 NVIDIA Control Panel's **Manage Display Mode** moves the laptop screen between the Intel and

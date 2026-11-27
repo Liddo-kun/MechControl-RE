@@ -165,11 +165,17 @@ void peripheral_intent(const std::filesystem::path& root) {
 struct GpuFixture : nv::Power {
     bool sleeping = false, dlppc_active = true, fail_configure = false, fail_currents = false, fail_budget = false;
     int reads = 0, sets = 0, restarts = 0;
+    bool entry = false, no_entry = false; // The display entry among the override records.
     DWORD restart_delay = 0;
     std::atomic<DWORD> read_delay = 0;
     std::optional<uint32_t> request;
     nv::Currents rails{{1, 120000, 168000, 140000, 120000}, nv::Rail{1, 30000, 42000, 40000, 30000}, {}};
     GpuFixture() { enabled = true; }
+    bool display_entry(bool on) override {
+        if (no_entry) throw std::runtime_error("this NVIDIA BIOS has no free place for it");
+        return std::exchange(entry, on) != on;
+    }
+    void reconnect() override {}
     int stock_watts() const override { return 175; }
     int minimum_watts() const override { return 5; }
     bool awake() const override { return !sleeping; }
@@ -1612,17 +1618,20 @@ void advanced_optimus(const std::filesystem::path& root) {
     struct Run {
         std::unique_ptr<Rig> rig;
         optimus_fixture::Platform* platform;
+        GpuFixture* gpu;
     };
     auto run = [&](const char* name, Json settings, const std::function<void(State&)>& setup,
-                   const std::function<void(optimus_fixture::Platform&)>& adjust = {}) {
+                   const std::function<void(optimus_fixture::Platform&, GpuFixture&)>& adjust = {}) {
         auto dir = root / name;
         std::filesystem::create_directories(dir);
         if (!settings.is_null()) write_json(dir / "settings.json", settings, false);
-        Run r{std::make_unique<Rig>(dir, false, nullptr, std::function<void(std::function<void()>)>{}, Lighting::Send{},
-                                    setup),
-              nullptr};
+        auto gpu = std::make_unique<GpuFixture>();
+        auto* driver = gpu.get();
+        Run r{std::make_unique<Rig>(dir, false, std::move(gpu), std::function<void(std::function<void()>)>{},
+                                    Lighting::Send{}, setup),
+              nullptr, driver};
         auto p = std::make_unique<optimus_fixture::Platform>();
-        if (adjust) adjust(*p);
+        if (adjust) adjust(*p, *r.gpu);
         r.platform = p.get();
         r.rig->controller->optimus_platform(std::move(p));
         r.rig->controller->start();
@@ -1642,10 +1651,11 @@ void advanced_optimus(const std::filesystem::path& root) {
               s.memory_writes.empty() && off.platform->key_writes == 0 && off.platform->restarts == 0 &&
               status(c)["tested"].get<std::string>().starts_with("X6AR55xY"),
           "qualifying tables and panel offer both settings, off by default, and startup writes nothing");
-    check(c.execute(GsyncKeyApply{true}).code == 0 && off.platform->stored == expected && s.memory_writes.empty() &&
-              off.platform->restarts == 1 && setting("optimus-off", "gsyncKey") == true &&
-              setting("optimus-off", "advancedOptimus") == false,
-          "the G-SYNC key alone writes the key with the profile's firmware word and restarts the GPU");
+    check(
+        c.execute(GsyncKeyApply{true}).code == 0 && off.platform->stored == expected && off.gpu->entry &&
+            s.memory_writes.empty() && off.platform->restarts == 1 && setting("optimus-off", "gsyncKey") == true &&
+            setting("optimus-off", "advancedOptimus") == false,
+        "the G-SYNC key alone writes the key with the profile's firmware word and its display entry and restarts the GPU");
     check(c.execute(GsyncKeyApply{true}).code == 0 && off.platform->key_writes == 1 && off.platform->restarts == 1,
           "turning the key on again with it in place writes nothing and does not restart the GPU");
     check(c.execute(AdvancedOptimusApply{true}).code == 0 && s.memory[dpmf] == 4 && s.memory_writes.size() == 1 &&
@@ -1667,9 +1677,9 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.execute(AdvancedOptimusApply{false}).code == 0 && setting("optimus-off", "advancedOptimus") == false &&
               off.platform->stored == expected && s.memory_writes.size() == 2,
           "turning Advanced Optimus off keeps the key and writes no memory");
-    check(c.execute(GsyncKeyApply{false}).code == 0 && off.platform->stored.empty() && off.platform->restarts == 4 &&
-              setting("optimus-off", "gsyncKey") == false,
-          "turning the key off deletes it and restarts the GPU");
+    check(c.execute(GsyncKeyApply{false}).code == 0 && off.platform->stored.empty() && !off.gpu->entry &&
+              off.platform->restarts == 4 && setting("optimus-off", "gsyncKey") == false,
+          "turning the key off deletes it and its display entry and restarts the GPU");
     off.platform->on_nvidia = false;
     check(c.presentation(true, false, 0)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
           "with Intel on the panel there is no backlight slider");
@@ -1679,12 +1689,28 @@ void advanced_optimus(const std::filesystem::path& root) {
           "with both on, startup writes the key and the byte and restarts the GPU once");
     auto again = run(
         "optimus-start", both, [&](State& st) { memory(st, 4); },
-        [&](optimus_fixture::Platform& p) { p.stored = expected; });
+        [&](optimus_fixture::Platform& p, GpuFixture& g) {
+            p.stored = expected;
+            g.entry = true;
+        });
     check(again.rig->state->memory_writes.empty() && again.platform->key_writes == 0 && again.platform->restarts == 0,
           "a second start of the app in the same Windows session changes nothing");
+    // A key in place without its display entry (an NVIDIA BIOS that changed): the entry alone restarts the GPU.
+    auto entry = run(
+        "optimus-entry", both, [&](State& st) { memory(st, 4); },
+        [&](optimus_fixture::Platform& p, GpuFixture&) { p.stored = expected; });
+    check(entry.gpu->entry && entry.platform->key_writes == 0 && entry.platform->restarts == 1,
+          "a start that finds the key without its display entry stages the entry and restarts the GPU");
+    auto bare = run(
+        "optimus-no-entry", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },
+        [](optimus_fixture::Platform&, GpuFixture& g) { g.no_entry = true; });
+    check(bare.platform->stored == expected && bare.platform->restarts == 1 &&
+              status(*bare.rig->controller, "gsyncKey")["note"].get<std::string>().find("test mode") !=
+                  std::string::npos,
+          "where the BIOS has no place for the display entry the key is still written and the box says so");
     auto dynamic = run(
         "optimus-dynamic", nullptr, [&](State& st) { memory(st, 4); },
-        [](optimus_fixture::Platform& p) { p.on_nvidia = true; });
+        [](optimus_fixture::Platform& p, GpuFixture&) { p.on_nvidia = true; });
     check(dynamic.rig->controller->presentation(true, false, 0)["backlight"]["percent"] == 100,
           "the backlight slider follows the display mode and the panel, not the check boxes");
 
@@ -1700,7 +1726,7 @@ void advanced_optimus(const std::filesystem::path& root) {
     // A board without the display switch, the NVIDIA GPU on the panel (a BIOS's dGPU-only mode).
     auto hidden = run(
         "optimus-hidden", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },
-        [](optimus_fixture::Platform& p) {
+        [](optimus_fixture::Platform& p, GpuFixture&) {
             p.acpi = optimus_fixture::tables(false);
             p.on_nvidia = true;
         });
@@ -1712,7 +1738,7 @@ void advanced_optimus(const std::filesystem::path& root) {
           "without the switch table Advanced Optimus is hidden and refused, and the key is written with a GPU restart");
     auto fixed = run(
         "optimus-fixed", nullptr, [&](State& st) { memory(st, 3); },
-        [](optimus_fixture::Platform& p) { p.screen_edid = optimus_fixture::edid(false); });
+        [](optimus_fixture::Platform& p, GpuFixture&) { p.screen_edid = optimus_fixture::edid(false); });
     check(status(*fixed.rig->controller, "gsyncKey").is_null() &&
               fixed.rig->controller->execute(GsyncKeyApply{true}).code == 1 && fixed.platform->key_writes == 0 &&
               status(*fixed.rig->controller)["available"] == true,

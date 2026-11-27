@@ -114,6 +114,8 @@ public:
     std::optional<mech::nv::TempTarget> temp_target() override { return mech::nv::TempTarget{75, 87, 87, target_}; }
     void set_temp_target(int celsius) override { target_ = celsius; }
     bool needs_restart(bool, const mech::config::GpuSettings&) override { return false; }
+    bool display_entry(bool) override { return false; }
+    void reconnect() override {}
     void configure(bool unlock, const mech::config::GpuSettings&, bool) override { enabled = unlock; }
     void apply(int watts, bool) override { requested_ = watts; }
     bool at_most(int watts) override { return requested_ <= watts; }

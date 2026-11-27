@@ -282,6 +282,15 @@ Api::Api() {
     identity.driver = ver;
 }
 Api::~Api() = default;
+void Api::reconnect() {
+    for (int i = 0;; ++i) try {
+            reinitialize();
+            return;
+        } catch (...) {
+            if (i >= 19) throw;
+            Sleep(250);
+        }
+}
 void Api::reinitialize() {
     auto before = identity;
     native_.reset();

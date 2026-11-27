@@ -88,19 +88,33 @@ std::string Controller::gsync_payload(std::string& log) {
     log += " G-SYNC key for " + payload;
     return payload;
 }
-// Writes the key, or deletes it, where the driver key holds something else. True when it changed.
+// Writes the key and its display entry, or deletes them, where the driver key holds something else. True when
+// something changed.
 bool Controller::gsync_store(bool on, std::string& log) {
     auto& p = *optimus_platform_;
     optimus::Bytes key;
     if (on) key = optimus::nbsi_table(optimus::glob(optimus::key_text(optimus::key_name, gsync_payload(log))));
-    if (p.key() == key) {
-        log += on ? " in place;" : " no G-SYNC key;";
-        return false;
+    bool changed = p.key() != key;
+    if (changed) {
+        writes_started_ = true;
+        p.set_key(key);
     }
-    writes_started_ = true;
-    p.set_key(key);
-    log += on ? " written;" : " G-SYNC key removed;";
-    return true;
+    log += changed ? (on ? " written;" : " G-SYNC key removed;") : (on ? " in place;" : " no G-SYNC key;");
+    // With the key goes the BIOS entry that makes the driver treat the panel as a certified G-SYNC display
+    // (nv::display_entry), among the NVIDIA override records.
+    try {
+        auto& driver = open_nvidia();
+        bool staged = false;
+        nvidia_work([&] { staged = driver.display_entry(on); });
+        if (staged) log += on ? " display entry staged;" : " display entry removed;";
+        changed |= staged;
+    } catch (const std::exception& ex) {
+        log += std::string(" display entry not ") + (on ? "written: " : "removed: ") + ex.what() + ";";
+        if (on)
+            gsync_note_ =
+                std::string("G-SYNC runs in the driver's test mode, with its red text on the screen: ") + ex.what();
+    }
+    return changed;
 }
 // DPMF 3 -> 4. True when it changed.
 bool Controller::optimus_byte(std::string& log) {
@@ -120,17 +134,8 @@ void Controller::optimus_restart(const std::string& log) {
         nvidia_work([&] {
             optimus_platform_->restart_gpu();
             // NVAPI connections opened before the restart are stale.
-            auto reopen = [](nv::Api& api) {
-                for (int i = 0;; ++i) try {
-                        api.reinitialize();
-                        return;
-                    } catch (...) {
-                        if (i >= 19) throw;
-                        Sleep(250);
-                    }
-            };
-            if (nvidia_) reopen(nvidia_->api());
-            if (api_) reopen(*api_);
+            if (nvidia_) nvidia_->reconnect();
+            if (api_) api_->reconnect();
         });
     } catch (...) {
         thermal_->invalidate();

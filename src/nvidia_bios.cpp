@@ -49,6 +49,7 @@ Bios Bios::parse(Bytes bytes) {
         return std::equal(s.begin(), s.end(), b.begin() + p);
     };
     size_t legacy = 0, efi = 0, pcir = 0, pos = 0;
+    unsigned legacy_sum = 0;
     bool ended = false;
     for (int i = 0; i < 16; ++i) {
         span(pos, 0x1a);
@@ -79,7 +80,10 @@ Bios Bios::parse(Bytes bytes) {
             span(pos, length);
             unsigned sum = 0;
             for (size_t j = pos; j < pos + length; ++j) sum += b[j];
-            require((sum & 255) == 0, "option ROM checksum");
+            if (type == 0)
+                legacy_sum = sum & 255;
+            else
+                require((sum & 255) == 0, "option ROM checksum");
         }
         if (pos + length > b.size()) require(i >= 2 && type == 0xe0, "truncated image");
         ended = (b[npde + 10] & 128) != 0;
@@ -88,6 +92,17 @@ Bios Bios::parse(Bytes bytes) {
         require(pos < b.size(), "unterminated image chain");
     }
     require(ended, "image count");
+    // The DCB (pointer at 0x36, signature at +6) and its I2C devices table (pointer at +18, 4-byte entries).
+    if (size_t dcb = u16(0x36); dcb + 20 <= legacy && u(dcb + 6) == 0x4edcbdcb)
+        if (size_t table = u16(dcb + 18); table && table + 4 <= legacy && b[table + 2] && b[table + 3] == 4)
+            if (size_t e = table + b[table + 1]; e + 4 <= legacy && (u(e) == display_entry || u(e) == 0xff)) {
+                result.entry = static_cast<int>(e);
+                result.certified = u(e) == display_entry;
+            }
+    // A display entry that came from a romOverride record leaves the image's sum as it was without it, and the
+    // driver accepts that.
+    require(legacy_sum == 0 || (result.certified && ((legacy_sum + 0xff - 0xe0 - 0xc2 - 0x10) & 255) == 0),
+            "option ROM checksum");
     auto map = [&](uint32_t logical, size_t count) {
         require(logical && logical != legacy && logical <= INT_MAX, "logical pointer");
         size_t p = logical + (logical > legacy ? efi : 0);
@@ -194,6 +209,7 @@ std::vector<int> Bios::offsets() const {
         if (!ada) v.push_back(input->offset + 4);
         v.push_back(input->offset + 8);
     }
+    if (entry && !certified) v.push_back(*entry);
     return v;
 }
 std::vector<Record> Bios::build(const Override& request) const {
@@ -212,6 +228,10 @@ std::vector<Record> Bios::build(const Override& request) const {
     if (request.input) {
         require(input.has_value(), "board input policy");
         add(*input, ada ? input->def : request.input->def, request.input->max);
+    }
+    if (request.display_entry && !certified) {
+        require(entry.has_value(), "display entry");
+        patches.emplace(*entry, display_entry);
     }
     std::vector<Record> records;
     for (auto [offset, value] : patches) {

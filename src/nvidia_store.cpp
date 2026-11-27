@@ -293,6 +293,11 @@ bool Store::matches(const std::vector<Record>& desired) {
     }
     return true;
 }
+bool Store::has(int offset) {
+    for (auto& [name, b] : records())
+        if (b.size() == 14 && u32(b, 5) == static_cast<uint32_t>(offset)) return true;
+    return false;
+}
 void Store::stage(const Bios& original, const std::vector<Record>& desired) {
     modified = false;
     auto current = records();

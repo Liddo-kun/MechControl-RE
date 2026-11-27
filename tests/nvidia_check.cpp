@@ -563,6 +563,49 @@ void bios_and_recovery(const std::filesystem::path& root) {
         store.open(newer.b, staged, discarded);
         check(discarded && !staged && !std::filesystem::exists(path), "changed VBIOS discards only old owned records");
     }
+    {
+        // The display entry: entry 0 of the DCB's I2C devices table, as a record beside the unlock's.
+        Fixture f;
+        const int dcb = 0x400, devices = 0x440, entry = devices + 5;
+        f.u16(0x36, dcb);
+        put(f.b, dcb + 6, 0x4edcbdcb);
+        f.u16(dcb + 18, devices);
+        const uint8_t header[]{0x40, 5, 32, 4, 0};
+        std::copy(std::begin(header), std::end(header), f.b.begin() + devices);
+        for (int i = 0; i < 32; ++i) f.b[entry + 4 * i] = 0xff;
+        f.checksum();
+        auto plain = Bios::parse(f.b);
+        auto unlock = plain.build({295000, RailOverride{160000, 210000}, {}, {}});
+        auto with = plain.build({295000, RailOverride{160000, 210000}, {}, {}, true});
+        auto loaded = f.b;
+        for (auto& r : with) put(loaded, u32(r.data, 5), u32(r.data, 10));
+        check(plain.entry == entry && !plain.certified && with.size() == unlock.size() + 1 &&
+                  u32(with.front().data, 5) == uint32_t(entry) && u32(with.front().data, 10) == display_entry &&
+                  Bios::parse(loaded).certified,
+              "an unused entry 0 takes the display entry as one more record, and the image the driver then reports "
+              "parses although its sum changed");
+        auto broken = loaded;
+        broken[0x500] ^= 1;
+        refuses([&] { Bios::parse(broken); }, "any other change to the legacy image's sum is refused");
+        HKEY again = nullptr; // The first Store closed the key.
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, key_name.c_str(), 0, KEY_ALL_ACCESS, &again))
+            throw std::runtime_error("Fixture registry open failed");
+        Store store(again, path);
+        store.stage(plain, with);
+        bool staged = false, discarded = false;
+        auto recovered = store.open(loaded, staged, discarded);
+        check(staged && recovered.image == f.b && store.has(entry) && !recovered.certified,
+              "the display entry is an owned record whose original is restored");
+        store.stage(recovered, unlock);
+        check(!store.has(entry) && store.matches(unlock), "taking it out leaves the unlock's records");
+        store.stage(recovered, {});
+        store.open(f.b, staged, discarded);
+        auto used = f;
+        used.b[entry] = 0x50;
+        used.checksum();
+        check(!Bios::parse(used.b).entry, "an entry 0 that holds another device is left alone");
+        refuses([&] { Bios::parse(used.b).build({{}, {}, {}, {}, true}); }, "and no display entry is built for it");
+    }
     RegDeleteKeyW(HKEY_CURRENT_USER, key_name.c_str());
     Budget baseline{175000, 250000}, raised = baseline.raise(220000, baseline);
     for (int i = 0; i < 20; ++i) {

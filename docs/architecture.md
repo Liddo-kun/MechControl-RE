@@ -197,7 +197,12 @@ only records where they were tested and known panel firmware words.
   GPU and panel EDID IDs, and a panel EDID (from the monitor's registry key) that declares adaptive
   sync. It needs neither the display switch nor the Uniwill driver, so it shows in a dGPU-only BIOS
   mode too. On, at startup if missing and from its check box, it writes `RMemNBSItable` in the NVIDIA
-  driver key; off deletes it.
+  driver key; off deletes it. With the key goes `nv::display_entry`, the BIOS table entry of laptops
+  sold with G-SYNC, as one more `romOverride` record beside the unlock's (`nv::Power::display_entry`,
+  owned and restored like them); without it the driver shows a "G-SYNC test mode" text. The record
+  breaks the legacy image's byte sum, which the driver accepts and `nv::Bios::parse` allows for
+  this entry alone. Where the NVIDIA overrides are unavailable the key is written without it and
+  the box says so.
 - Advanced Optimus (`advancedOptimus`) reads the live ACPI tables (the DSDT and every SSDT under
   `HKLM\HARDWARE\ACPI`) and is offered only where the display switch's SSDT is loaded, the DSDT has
   the Uniwill driver's memory methods and a DPMF byte in system memory, and VEND reads 10DE four bytes

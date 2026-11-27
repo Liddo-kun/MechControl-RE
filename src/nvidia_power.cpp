@@ -42,7 +42,7 @@ Power::Power(int minimum, std::function<void(const std::string&)> log) : log_(st
         if (staged != patched)
             throw std::runtime_error(
                 "NVIDIA staged/active BIOS limits differ. Restart Windows, then reopen MechControl.");
-        enabled = staged;
+        enabled = u32(active, original_.power.offset + 8) != original_.power.max; // Not the display entry alone.
         limits = api_->power();
         if (int64_t(minimum) * 1000 < limits.min || int64_t(minimum) * 1000 > original_.power.max)
             throw std::runtime_error("NVIDIA driver cannot accept this model's minimum TGP");
@@ -169,20 +169,7 @@ void Power::configure(bool unlock, const config::GpuSettings& g, bool allow_rest
     bool reset = needs_restart(unlock, g);
     if (reset && !allow_restart)
         throw std::runtime_error("These NVIDIA limits require a GPU restart. Apply manually first.");
-    Override request;
-    if (unlock) {
-        // Default and maximum both take the ceiling: 621+ drivers
-        // load the default as the maximum and the starting current.
-        auto rail = [](Rail r) {
-            auto max = static_cast<uint32_t>(r.allowed(true));
-            return RailOverride{max, max};
-        };
-        request.power = original_.power.max + 75000;
-        request.nv = rail(c.nv);
-        if (c.ms) request.ms = rail(*c.ms);
-        if (c.input) request.input = rail(*c.input);
-    }
-    auto records = original_.build(request);
+    auto records = original_.build(request(unlock, c));
     auto input = g.board_input_ma;
     if (reset) {
         restore_budget();
@@ -203,7 +190,7 @@ void Power::configure(bool unlock, const config::GpuSettings& g, bool allow_rest
         enabled = unlock;
         uncertain = false;
         if (!board_verified_) input = {};
-        if (!unlock) store_->delete_recovery();
+        if (records.empty()) store_->delete_recovery();
         auto loaded = g;
         loaded.board_input_ma = input;
         settle(loaded);
@@ -227,6 +214,42 @@ void Power::configure(bool unlock, const config::GpuSettings& g, bool allow_rest
     };
     log_(std::string("NVIDIA limits configured; unlock ") + (enabled ? "on" : "off") + rail("NVVDD", now.nv) +
          rail("MSVDD", now.ms) + rail("board input", now.input) + "; GPU restart " + (reset ? "yes" : "no"));
+}
+// The unlock's overrides, and the display entry where it is staged already.
+Override Power::request(bool unlock, const Currents& c) {
+    Override request;
+    request.display_entry = original_.entry && store_->has(*original_.entry);
+    if (unlock) {
+        // Default and maximum both take the ceiling: 621+ drivers
+        // load the default as the maximum and the starting current.
+        auto rail = [](Rail r) {
+            auto max = static_cast<uint32_t>(r.allowed(true));
+            return RailOverride{max, max};
+        };
+        request.power = original_.power.max + 75000;
+        request.nv = rail(c.nv);
+        if (c.ms) request.ms = rail(*c.ms);
+        if (c.input) request.input = rail(*c.input);
+    }
+    return request;
+}
+bool Power::display_entry(bool on) {
+    modified = false;
+    if (original_.certified) return false;
+    if (!original_.entry) throw std::runtime_error("this NVIDIA BIOS has no free place for it");
+    auto wanted = request(enabled, currents());
+    wanted.display_entry = on;
+    auto records = original_.build(wanted);
+    if (store_->matches(records)) return false;
+    try {
+        store_->stage(original_, records);
+    } catch (...) {
+        modified = uncertain = store_->modified;
+        throw;
+    }
+    modified = true;
+    log_(std::string("NVIDIA display entry ") + (on ? "staged" : "removed") + " for the next GPU start");
+    return true;
 }
 void restart_device(const std::wstring& instance, const std::function<void()>& started) {
     wchar_t system[MAX_PATH]{};
@@ -254,16 +277,8 @@ void Power::restart() {
         if (!uncertain) throw;
         throw std::runtime_error(std::string(e.what()) + " to activate staged limits");
     }
-    for (int i = 0;; ++i) {
-        try {
-            api_->reinitialize();
-            Sleep(5000);
-            return;
-        } catch (...) {
-            if (i >= 19) throw;
-            Sleep(250);
-        }
-    }
+    api_->reconnect();
+    Sleep(5000);
 }
 void Power::restore_budget(bool restore_f7) {
     if (!budget_original_ || !budget_applied_) return;

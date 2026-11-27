@@ -21,7 +21,12 @@ struct RailOverride {
 struct Override {
     std::optional<uint32_t> power;
     std::optional<RailOverride> nv, ms, input;
+    bool display_entry = false; // Bios::entry
 };
+// Entry 0 of the DCB's I2C devices table, E0 C2 10 00, in the BIOS of every laptop sold with G-SYNC on its own panel
+// and unused (FF 00 00 00) in the others. Without it the driver runs G-SYNC with a "test mode, uncertified display"
+// text on the screen (re/notes/advanced_optimus.md).
+inline constexpr uint32_t display_entry = 0x0010c2e0;
 struct Record {
     std::string name;
     Bytes data;
@@ -32,7 +37,9 @@ struct Bios {
     uint16_t device = 0;
     Field power{}, nv{};
     std::optional<Field> ms, input;
-    bool ada = false; // RTX 40 table: no MSVDD policy; board input patches only its maximum, as mVolt does.
+    bool ada = false;         // RTX 40 table: no MSVDD policy; board input patches only its maximum, as mVolt does.
+    std::optional<int> entry; // Where display_entry is or can go; empty when the table's entry 0 holds something else.
+    bool certified = false;   // The image holds it.
     static Bios parse(Bytes);
     std::string version() const;
     std::vector<int> offsets() const;
@@ -89,6 +96,7 @@ public:
     Api& operator=(const Api&) = delete;
     Identity identity;
     void reinitialize();
+    void reconnect(); // reinitialize() after a GPU restart, tried for 5 s while the driver comes back.
     Bytes bios();
     PowerLimits power();
     void set_power(uint32_t);
@@ -170,6 +178,7 @@ public:
     Bios open(const Bytes&, bool& staged, bool& discarded);
     void stage(const Bios&, const std::vector<Record>&);
     bool matches(const std::vector<Record>&);
+    bool has(int offset); // A record for this offset is staged.
     void delete_recovery();
     bool modified = false; // A registry write was attempted by the last stage operation.
     std::wstring instance;
@@ -207,11 +216,15 @@ public:
     virtual void set_temp_target(int celsius) { api_->set_temp_target(celsius); }
     virtual bool needs_restart(bool, const config::GpuSettings&);
     virtual void configure(bool, const config::GpuSettings&, bool allow_restart);
+    // Stages display_entry, or takes it out, beside the unlock's records; the driver loads it when the GPU next
+    // starts. True when the records changed. Throws where the BIOS has no place for it.
+    virtual bool display_entry(bool on);
     virtual void apply(int watts, bool dynamic_boost);
     virtual bool at_most(int);
     virtual bool applied(int);
     virtual bool restore_currents(); // Reapplies current limits a driver reload reset; true when it wrote.
     virtual Api& api();              // The connection, for the V/F curve's raw packets (vf_curve.*).
+    virtual void reconnect() { api_->reconnect(); } // After a GPU restart made elsewhere.
 protected:
     Power() = default; // Injected controller fixtures provide the same narrow backend operations.
 private:
@@ -219,6 +232,7 @@ private:
     void settle(const config::GpuSettings&);
     void restore_budget(bool restore_f7 = true);
     void restart();
+    Override request(bool unlock, const Currents&);
     std::unique_ptr<Api> api_;
     std::unique_ptr<Store> store_;
     Bios original_;
