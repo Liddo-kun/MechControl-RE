@@ -79,10 +79,7 @@ struct Platform : mech::optimus::Platform {
         ++key_writes;
         stored = b;
     }
-    void restart_gpu() override {
-        if (on_nvidia != false) throw std::runtime_error("Fixture GPU restarted while the NVIDIA GPU drives the panel");
-        ++restarts;
-    }
+    void restart_gpu() override { ++restarts; }
     std::optional<int> brightness() override { return level; }
     void set_brightness(int value) override {
         level = value / 4 * 4;

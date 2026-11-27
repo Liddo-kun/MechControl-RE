@@ -205,8 +205,13 @@ only records where they were tested and known panel firmware words.
   (`WriteGuard::display_mode`, the app's only memory write, read back).
 
 The driver reads both only when it starts, so a change restarts the GPU through `nv::restart_device`
-(the unlock's pnputil path), once for both at startup, but only while Windows' display configuration
-shows Intel driving the panel; otherwise the note asks for a Windows restart. The NVIDIA driver
+(the unlock's pnputil path), once for both at startup. A key already holding the same IDs and firmware
+word, under any name, is left alone. `Controller::restart_hazard` withholds every GPU restart, the
+unlock's too, only while the display switch is live on the NVIDIA GPU: its table loaded, DPMF at 4 and
+Windows' display configuration showing NVIDIA on the panel (what cannot be read counts as live). Both
+black screens came from that state; without the switch table (dGPU-only mode) restarts are safe. A
+withheld restart says the change takes effect the next time the GPU starts; the unlock then stages
+its overrides (`nv::Power::stage`) and leaves the driver uncertain until then. The NVIDIA driver
 reports the panel as external DisplayPort after a live switch, so the panel is found by its EDID IDs.
 Afterwards the delayed GPU check restores what a GPU restart resets. Whenever DPMF reads 4 and NVIDIA
 drives the panel, whichever setting is on, the Power tab shows a backlight slider that calls the

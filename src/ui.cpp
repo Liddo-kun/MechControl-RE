@@ -1095,7 +1095,7 @@ private:
         s.check(gsyncId, gsync, font_);
         if (gsync) {
             note(
-                L"Stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key, where the BIOS has none. It only has an effect while the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of the display switch), and from the next GPU or Windows start. MechControl restarts the GPU only while Intel drives the screen. Not supported by the laptop maker.",
+                L"Stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key, where the BIOS has none. It only has an effect while the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of the display switch), and from the next GPU or Windows start, so MechControl restarts the GPU when you change it, except while Advanced Optimus has the screen on the NVIDIA GPU. Not supported by the laptop maker.",
                 muted, ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
@@ -2405,13 +2405,13 @@ private:
             if (id == gsyncId) {
                 if (!on ||
                     confirm(
-                        L"Turn on G-SYNC for the laptop screen?\n\nMechControl stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key. Nothing is flashed. The driver reads it when the GPU starts: while Intel drives the screen MechControl restarts the GPU now (the screen may blink and GPU applications may close); while the NVIDIA GPU drives it, restart Windows. Turning it off removes the key.\n\nThe laptop maker does not support this.",
+                        L"Turn on G-SYNC for the laptop screen?\n\nMechControl stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key. Nothing is flashed. The driver reads it when the GPU starts, so MechControl restarts the GPU now (the screen may blink and GPU applications may close); while Advanced Optimus has the screen on the NVIDIA GPU, restart Windows instead. Turning it off removes the key.\n\nThe laptop maker does not support this.",
                         L"G-SYNC key"))
                     request(GsyncKeyApply{on});
             } else if (
                 !on ||
                 confirm(
-                    L"Turn on Advanced Optimus?\n\nMechControl writes a BIOS byte in memory at every start and after sleep and restarts the GPU while Intel drives the screen (the screen may blink and GPU applications may close). Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel can freeze the picture until Win+Ctrl+Shift+B. Do not restart the GPU yourself while the NVIDIA GPU drives the screen: the screen stays black until Windows restarts.",
+                    L"Turn on Advanced Optimus?\n\nMechControl writes a BIOS byte in memory at every start and after sleep and restarts the GPU while Intel drives the screen (the screen may blink and GPU applications may close). Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel can freeze the picture until Win+Ctrl+Shift+B. Do not restart the GPU yourself while the switch has the screen on the NVIDIA GPU: the screen stays black until Windows restarts.",
                     L"Advanced Optimus"))
                 request(AdvancedOptimusApply{on});
             break;

@@ -410,10 +410,12 @@ private:
     void apply_temp_target(int celsius);
     config::Json temp_target_status();
     void optimus_start();
-    optimus::Bytes gsync_key(std::string& log);
+    std::string gsync_payload(std::string& log);
     bool gsync_store(bool on, std::string& log);
     bool optimus_byte(std::string& log);
-    std::string restart_if_intel(const std::string& log);
+    std::string restart_hazard();
+    static std::string pending_restart(const std::string& hazard);
+    std::string restart_if_safe(const std::string& log);
     void optimus_restart();
     config::Json gsync_status() const;
     config::Json optimus_status() const;
@@ -462,6 +464,7 @@ private:
     bool gsync_offered_ = false;            // Fixed at startup: optimus::gsync_reason found nothing missing.
     std::string gsync_reason_, gsync_note_; // Why it is not offered; the last outcome that needs a word.
     optimus::Capability optimus_;
+    bool switch_unknown_ = false;               // The ACPI tables could not be read, so the display switch may be live.
     bool optimus_offered_ = false;              // Fixed at startup: the tables qualify and VEND reads 10DE.
     std::string optimus_reason_, optimus_note_; // Why it is not offered; the last outcome that needs a word.
     ULONGLONG optimus_at_ = 0;                  // The display-mode check after a resume.

@@ -169,20 +169,7 @@ void Power::configure(bool unlock, const config::GpuSettings& g, bool allow_rest
     bool reset = needs_restart(unlock, g);
     if (reset && !allow_restart)
         throw std::runtime_error("These NVIDIA limits require a GPU restart. Apply manually first.");
-    Override request;
-    if (unlock) {
-        // Default and maximum both take the ceiling: 621+ drivers
-        // load the default as the maximum and the starting current.
-        auto rail = [](Rail r) {
-            auto max = static_cast<uint32_t>(r.allowed(true));
-            return RailOverride{max, max};
-        };
-        request.power = original_.power.max + 75000;
-        request.nv = rail(c.nv);
-        if (c.ms) request.ms = rail(*c.ms);
-        if (c.input) request.input = rail(*c.input);
-    }
-    auto records = original_.build(request);
+    auto records = original_.build(request(unlock, c));
     auto input = g.board_input_ma;
     if (reset) {
         restore_budget();
@@ -227,6 +214,37 @@ void Power::configure(bool unlock, const config::GpuSettings& g, bool allow_rest
     };
     log_(std::string("NVIDIA limits configured; unlock ") + (enabled ? "on" : "off") + rail("NVVDD", now.nv) +
          rail("MSVDD", now.ms) + rail("board input", now.input) + "; GPU restart " + (reset ? "yes" : "no"));
+}
+Override Power::request(bool unlock, const Currents& c) const {
+    Override request;
+    if (unlock) {
+        // Default and maximum both take the ceiling: 621+ drivers
+        // load the default as the maximum and the starting current.
+        auto rail = [](Rail r) {
+            auto max = static_cast<uint32_t>(r.allowed(true));
+            return RailOverride{max, max};
+        };
+        request.power = original_.power.max + 75000;
+        request.nv = rail(c.nv);
+        if (c.ms) request.ms = rail(*c.ms);
+        if (c.input) request.input = rail(*c.input);
+    }
+    return request;
+}
+// Staged and active now differ, which a reopened Power refuses until the GPU starts again, so the session stays
+// uncertain: no further limit changes until then.
+void Power::stage(bool unlock) {
+    modified = false;
+    auto records = original_.build(request(unlock, currents()));
+    try {
+        store_->stage(original_, records);
+    } catch (...) {
+        modified = uncertain = store_->modified;
+        throw;
+    }
+    modified = uncertain = pending = true;
+    log_(std::string("NVIDIA limits staged for the next GPU start without a restart; unlock ") +
+         (unlock ? "on" : "off"));
 }
 void restart_device(const std::wstring& instance, const std::function<void()>& started) {
     wchar_t system[MAX_PATH]{};

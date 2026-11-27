@@ -239,25 +239,45 @@ std::string payload(const Ids& host, const Ids& gpu, const Panel& panel, std::op
         for (auto v : {ids->vendor, ids->device, ids->subsystem_vendor, ids->subsystem}) s += hex4(v);
     return s + hex4(panel.manufacturer) + hex4(panel.product) + (firmware ? hex4(*firmware) : "XXXX");
 }
-// The driver's 2022 "GSync Ready Platform" template (nvlddmkm.sys 621.24, status 0xA) and its payload cipher.
-std::string key_text(std::string_view name, std::string_view plain) {
-    constexpr std::string_view prefix = "952468287716", product = "GSync Ready Platform", year = "2022",
-                               suffix = "529314921961";
-    if (name.size() != 20 || plain.size() != 44) throw std::invalid_argument("G-SYNC key name or payload size");
-    std::string head =
-        std::string(prefix) + "Genuine NVIDIA Certified " + std::string(product) + " for " + std::string(name) + " - ";
+// The driver's 2022 "GSync Ready Platform" template (nvlddmkm.sys 621.24, status 0xA) and its payload cipher. The
+// cipher XORs each character with a key stream from the name and the head's length, so it also deciphers.
+static std::string key_head(std::string_view name) {
+    return "952468287716Genuine NVIDIA Certified GSync Ready Platform for " + std::string(name) + " - ";
+}
+static std::string cipher(std::string_view name, size_t head, std::string_view in) {
     unsigned sum = 0;
     for (char c : name) sum += uint8_t(c);
     sum &= 0xFF;
     unsigned key = sum % 63, step = sum / unsigned(name.size());
-    std::string cipher;
-    for (size_t i = 0; i < plain.size(); ++i) {
-        cipher += char((((uint8_t(plain[i]) - 0x20) ^ key) + 0x20) & 0xFF);
+    std::string out;
+    for (size_t i = 0; i < in.size(); ++i) {
+        out += char((((uint8_t(in[i]) - 0x20) ^ key) + 0x20) & 0xFF);
         key = (key + step) % 63;
-        step = (step + unsigned(head.size() + i)) & 0xFF;
+        step = (step + unsigned(head + i)) & 0xFF;
     }
-    return head + cipher + " - Copyright " + std::string(year) + " NVIDIA Corporation All Rights Reserved-" +
-           std::string(suffix) + "(R)";
+    return out;
+}
+std::string key_text(std::string_view name, std::string_view plain) {
+    if (name.size() != 20 || plain.size() != 44) throw std::invalid_argument("G-SYNC key name or payload size");
+    auto head = key_head(name);
+    return head + cipher(name, head.size(), plain) +
+           " - Copyright 2022 NVIDIA Corporation All Rights Reserved-529314921961(R)";
+}
+std::optional<std::string> key_payload(const Bytes& table) {
+    constexpr size_t text_at = 12 + 8 + 8; // NBSI directory, glob hash, "KV", size and version
+    std::string text(table.begin() + std::min(table.size(), text_at), table.end());
+    auto name_at = key_head("").size() - 3;
+    if (text.size() < name_at + 23 + 44 || text.compare(0, name_at, key_head("").substr(0, name_at)) != 0) return {};
+    auto name = text.substr(name_at, 20);
+    auto head = key_head(name).size();
+    auto plain = cipher(name, head, std::string_view(text).substr(head, 44));
+    // Only a key in exactly the form built here: the same table, hash and template, under any name.
+    try {
+        if (nbsi_table(glob(key_text(name, plain))) != table) return {};
+    } catch (const std::invalid_argument&) {
+        return {};
+    }
+    return plain;
 }
 static void put_le(Bytes& b, uint64_t v, int n) {
     for (int i = 0; i < n; ++i) b.push_back(uint8_t(v >> (8 * i)));
@@ -612,7 +632,10 @@ config::Json diagnostic(EcTransport& ec, Platform& p) {
     });
     reading("gsyncReason", [&] { return Json(gsync_reason(p)); });
     reading("panelOnNvidia", [&] { return config::nullable(p.panel_on_nvidia()); });
-    reading("keyBytes", [&] { return Json(p.key().size()); });
+    reading("key", [&] {
+        auto key = p.key();
+        return Json{{"bytes", key.size()}, {"payload", config::nullable(key_payload(key))}};
+    });
     reading("backlightLevel", [&] { return config::nullable(p.brightness()); });
     return j;
 }

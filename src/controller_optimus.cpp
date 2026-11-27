@@ -3,8 +3,9 @@
 
 // The G-SYNC key and Advanced Optimus on boards whose BIOS lacks them (optimus.h): two independent opt-in settings.
 // The key needs only an NVIDIA GPU and an adaptive-sync panel; Advanced Optimus needs the display switch's tables and
-// sets the display-mode byte. Both take effect when the NVIDIA driver starts, so they share one GPU restart, made only
-// while Intel drives the panel. Also the EC backlight for the NVIDIA side of the switch.
+// sets the display-mode byte. Both take effect when the NVIDIA driver starts, so they share one GPU restart, withheld
+// only while the display switch has the panel on the NVIDIA GPU (restart_hazard). Also the EC backlight for the NVIDIA
+// side of the switch.
 namespace mech {
 using namespace config;
 void Controller::optimus_start() {
@@ -34,6 +35,7 @@ void Controller::optimus_start() {
         }
     } catch (const std::exception& ex) {
         optimus_reason_ = std::string("the check failed: ") + ex.what();
+        switch_unknown_ = optimus_.switching.empty(); // The tables themselves were not read.
     }
     optimus_offered_ = optimus_reason_.empty();
     diagnostic_(optimus_offered_ ? "[Advanced Optimus] Offered: switch table " + optimus_.switching +
@@ -62,7 +64,7 @@ void Controller::optimus_start() {
     }
     std::string note;
     try {
-        note = restart_if_intel(log);
+        note = restart_if_safe(log);
     } catch (const std::exception& ex) {
         note = ex.what();
         diagnostic_(std::string("[Display] At startup: ") + ex.what());
@@ -70,9 +72,9 @@ void Controller::optimus_start() {
     if (key) gsync_note_ = note;
     if (byte) optimus_note_ = note;
 }
-// The key from the live IDs: the driver compares the host bridge and GPU with the machine and the panel with its
-// EDID. The panel firmware word comes from the model profile where it is known.
-optimus::Bytes Controller::gsync_key(std::string& log) {
+// The key's payload from the live IDs: the driver compares the host bridge and GPU with the machine and the panel with
+// its EDID. The panel firmware word comes from the model profile where it is known.
+std::string Controller::gsync_payload(std::string& log) {
     auto& p = *optimus_platform_;
     auto host = p.host_bridge();
     auto gpu = p.gpu();
@@ -90,14 +92,23 @@ optimus::Bytes Controller::gsync_key(std::string& log) {
     }
     auto payload = optimus::payload(*host, *gpu, *panel, firmware);
     log += " G-SYNC key for " + payload;
-    return optimus::nbsi_table(optimus::glob(optimus::key_text(optimus::key_name, payload)));
+    return payload;
 }
-// Writes the key, or deletes it, where the driver key holds something else. True when it changed.
+// Writes the key, or deletes it, where the driver key holds something else. A key for the same IDs and firmware word
+// under another name (one built by hand) stays. True when it changed.
 bool Controller::gsync_store(bool on, std::string& log) {
     auto& p = *optimus_platform_;
-    auto key = on ? gsync_key(log) : optimus::Bytes{};
-    if (p.key() == key) {
-        log += on ? " in place;" : " no G-SYNC key;";
+    auto stored = p.key();
+    optimus::Bytes key;
+    if (on) {
+        auto payload = gsync_payload(log);
+        if (auto held = optimus::key_payload(stored); held && equal_ignore_case(*held, payload)) {
+            log += " in place;";
+            return false;
+        }
+        key = optimus::nbsi_table(optimus::glob(optimus::key_text(optimus::key_name, payload)));
+    } else if (stored.empty()) {
+        log += " no G-SYNC key;";
         return false;
     }
     writes_started_ = true;
@@ -116,20 +127,34 @@ bool Controller::optimus_byte(std::string& log) {
     log += " display-mode byte already 4;";
     return false;
 }
-// The driver reads the key and the byte only when it starts, and a GPU restart while the NVIDIA GPU drives the panel
-// leaves the screen black, so then the change waits for the next Windows start. Returns that note, empty after a
-// restart.
-std::string Controller::restart_if_intel(const std::string& log) {
+// Why a GPU restart now would leave the screen black; empty when it is safe. Both black screens came with the display
+// switch live: its table loaded, the display-mode byte at 4 and the NVIDIA GPU driving the panel. Without the switch
+// table (a BIOS's dGPU-only mode, the panel wired to the NVIDIA GPU) the unlock restarted the GPU many times without
+// one. What cannot be read counts as live.
+std::string Controller::restart_hazard() {
+    if (!optimus_platform_ || (optimus_.switching.empty() && !switch_unknown_)) return {};
+    std::optional<uint8_t> mode;
+    if (optimus_offered_) try {
+            mode = session_.transport().read_memory(*optimus_.dpmf);
+        } catch (const std::exception&) {
+        }
+    if (mode && *mode != optimus::dynamic) return {};
     auto panel = optimus_platform_->panel_on_nvidia();
-    if (panel != false) {
-        std::string note = panel ? "The NVIDIA GPU drives the screen, so the GPU was not restarted; restart Windows "
-                                   "for the change to take effect"
-                                 : "No active screen found, so the GPU was not restarted; restart Windows for the "
-                                   "change to take effect";
+    if (panel == false) return {};
+    return panel ? "the display switch has the screen on the NVIDIA GPU"
+                 : "no active screen shows which GPU the display switch has the panel on";
+}
+std::string Controller::pending_restart(const std::string& hazard) {
+    return "Takes effect the next time the GPU starts (restart Windows); the GPU was not restarted because " + hazard;
+}
+// The driver reads the key and the byte only when it starts. Returns the note for a withheld restart, empty after one.
+std::string Controller::restart_if_safe(const std::string& log) {
+    if (auto hazard = restart_hazard(); !hazard.empty()) {
+        auto note = pending_restart(hazard);
         diagnostic_(log + " " + note);
         return note;
     }
-    diagnostic_(log + " restarting the GPU (Intel drives the screen)");
+    diagnostic_(log + " restarting the GPU");
     optimus_restart();
     diagnostic_("[Display] GPU restarted");
     return {};
@@ -176,7 +201,7 @@ ControlResult Controller::run(const GsyncKeyApply& c) {
         changed = gsync_store(c.enabled, log);
         if (!c.enabled) store_.set_gsync_key(false);
         if (changed)
-            gsync_note_ = restart_if_intel(log);
+            gsync_note_ = restart_if_safe(log);
         else
             diagnostic_(log);
     } catch (const std::exception& ex) {
@@ -204,7 +229,7 @@ ControlResult Controller::run(const AdvancedOptimusApply& c) {
     try {
         optimus_note_.clear();
         if (optimus_byte(log))
-            optimus_note_ = restart_if_intel(log);
+            optimus_note_ = restart_if_safe(log);
         else
             diagnostic_(log);
     } catch (const std::exception& ex) {
