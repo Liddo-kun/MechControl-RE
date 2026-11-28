@@ -706,8 +706,8 @@ private:
         slider(0, voltageOffsetId, L"CPU core voltage offset", 0, 1, 0);
         button(0, voltageApplyId, L"Apply offset");
         check(0, coolerFlagId, L"Tell the EC a liquid cooler is connected");
-        check(0, gsyncId, L"G-SYNC on the laptop screen (driver key)");
-        check(0, optimusId, L"Advanced Optimus (hidden display switch)");
+        check(0, gsyncId, L"Unlock G-SYNC on the laptop screen");
+        check(0, optimusId, L"Unlock Advanced Optimus");
         slider(0, backlightId, L"Screen backlight (NVIDIA side)", 10, 100, 100);
         tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr,
@@ -1098,7 +1098,7 @@ private:
         s.check(gsyncId, gsync, font_);
         if (gsync) {
             note(
-                L"Stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key, where the BIOS has none. It only has an effect while the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of the display switch), from the next Windows start. Not supported by the laptop maker.",
+                L"Generates a G-SYNC key for this laptop and loads it, with a GPU firmware entry, into the NVIDIA driver, which then treats the screen as a certified G-SYNC display. Nothing is flashed. Works while the NVIDIA GPU drives the screen. Takes effect at the next Windows restart and stays across restarts.",
                 muted, ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
@@ -1107,7 +1107,7 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, where the BIOS hides this, from the next Windows start. At every start MechControl sets a BIOS byte in memory and restarts the GPU, and it sets the byte again after a sleep that reset it. Not supported by the laptop maker: switching back to Intel blanks the screen for a few seconds while MechControl restores the picture, and the brightness keys do nothing on the NVIDIA side.",
+                L"Unlocks the Advanced Optimus switch the BIOS hides, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. Takes effect at the next Windows restart. The BIOS resets it at every start, so MechControl sets it again and restarts the GPU. The screen goes black briefly when it changes GPU, and the brightness keys do not work on the NVIDIA side.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
@@ -2408,13 +2408,13 @@ private:
             if (id == gsyncId) {
                 if (!on ||
                     confirm(
-                        L"Turn on G-SYNC for the laptop screen?\n\nMechControl stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key. Nothing is flashed. The driver reads it when the GPU starts, so it takes effect at the next Windows restart. Turning it off removes the key, also from the next Windows restart.\n\nThe laptop maker does not support this.",
+                        L"Unlock G-SYNC on the laptop screen?\n\nMechControl writes a G-SYNC key and a GPU firmware entry into the NVIDIA driver's registry. Nothing is flashed. Takes effect at the next Windows restart; turning it off removes them at the next restart.",
                         L"G-SYNC key"))
                     request(GsyncKeyApply{on});
             } else if (
                 !on ||
                 confirm(
-                    L"Turn on Advanced Optimus?\n\nFrom the next Windows restart, MechControl writes a BIOS byte in memory at every start and restarts the GPU (the screen may blink), and writes it again after a sleep that reset it. Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel blanks the screen for a few seconds while MechControl restores the picture.",
+                    L"Unlock Advanced Optimus?\n\nFrom the next Windows restart, MechControl sets a BIOS setting in memory at every start and restarts the GPU. Nothing is flashed. Turning it off ends it at the next restart.",
                     L"Advanced Optimus"))
                 request(AdvancedOptimusApply{on});
             break;

@@ -111,31 +111,20 @@ profile's offset over this one, so its services must not start with Windows eith
 
 ## G-SYNC and Advanced Optimus
 
-Two separate settings under **Power > Show advanced controls**, both off by default and not
-supported by the laptop makers. Tested on the X6AR55xY (BIOS N.1.13MRO16, RTX 5090 Laptop,
-driver 621.24). Nothing is flashed.
+Two settings under **Power > Show advanced controls**, both off by default and not supported by the
+laptop makers. Tested on the X6AR55xY (the XMG NEO 16 E25 board) with an RTX 5090. Nothing is
+flashed; both take effect at the next Windows restart.
 
-**G-SYNC on the laptop screen** stores a G-SYNC key for this laptop's chipset, GPU and screen in
-the NVIDIA driver's registry key, for laptops whose BIOS has none. It appears with an NVIDIA GPU
-and a screen that declares adaptive sync, in any BIOS display mode. It only has an effect while
-the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of Advanced Optimus), from the next
-Windows start. Turning it off removes the key, also from the next Windows start. With the key, and
-with Advanced Optimus, it adds one entry to the GPU BIOS as the driver loads it (a driver registry
-record like the GPU unlock's), which laptops sold with G-SYNC have; without it the driver shows a red
-"G-SYNC test mode" text on the screen. Where MechControl's NVIDIA controls are unavailable it cannot
-add the entry and says so under the box.
+**Unlock G-SYNC on the laptop screen** generates a G-SYNC key for this laptop and loads it, with a
+GPU firmware entry, into the NVIDIA driver, which then treats the screen as a certified G-SYNC
+display. Both live in the driver's registry key and stay across restarts. It appears with an NVIDIA
+GPU and a screen that declares adaptive sync, and works while the NVIDIA GPU drives the screen.
 
-**Advanced Optimus** is for laptops whose BIOS has the display switch but hides it. With it on,
-NVIDIA Control Panel's **Manage Display Mode** moves the laptop screen between the Intel and
-NVIDIA GPUs while Windows runs. It appears only when the BIOS is in its hybrid display mode
-(MSHybrid) and its ACPI tables have everything it needs. It takes effect at the next Windows start:
-MechControl then sets the BIOS's display-mode byte in memory and restarts the GPU (the screen
-blinks), and sets the byte again after a sleep that reset it. Turning it off stops that; the byte
-resets at the next Windows restart. When the screen moves back to Intel,
-MechControl changes its refresh rate and back to restore the picture, which would otherwise stay
-frozen; the screen is black for a few seconds. On the NVIDIA side the brightness keys do
-nothing; **Screen backlight (NVIDIA side)** appears there and sets the backlight through the BIOS's
-EC method instead.
+**Unlock Advanced Optimus** unlocks the display switch the BIOS hides (BIOS in its MSHybrid mode), so
+NVIDIA Control Panel's **Manage Display Mode** can move the screen between the Intel and NVIDIA GPUs
+without a restart. The BIOS resets it at every start, so MechControl sets it again and restarts the
+GPU. The screen goes black briefly when it changes GPU. On the NVIDIA side the brightness keys do
+nothing; **Screen backlight (NVIDIA side)** sets the backlight instead.
 
 ## V/F curve
 

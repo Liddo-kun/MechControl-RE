@@ -23,7 +23,7 @@
   },
   "ecBypass": { "value": "0xA2", "ecVersions": ["77.0"] },
   "advancedOptimus": {
-    "tested": "X6AR55xY, BIOS N.1.13MRO16, RTX 5090 Laptop, driver 621.24, BOE NE160QDM-NM9: live switch and G-SYNC by hand on 2026-11-27",
+    "tested": "X6AR55xY (the XMG NEO 16 E25 board) with RTX 5090",
     "panelFirmware": { "E509:0D5A": "B46B" }
   },
   "fanTable": {
