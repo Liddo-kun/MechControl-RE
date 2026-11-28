@@ -1097,9 +1097,8 @@ private:
         if (gsync) s.y += ref(8);
         s.check(gsyncId, gsync, font_);
         if (gsync) {
-            note(
-                L"Generates a G-SYNC key for this laptop and loads it, with a GPU firmware entry, into the NVIDIA driver, which then treats the screen as a certified G-SYNC display. Nothing is flashed. Works while the NVIDIA GPU drives the screen. Takes effect at the next Windows restart and stays across restarts.",
-                muted, ref(2));
+            note(L"Generates this laptop's encrypted NVIDIA certification key and loads it into the driver.", muted,
+                 ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
         bool optimus = expanded && advanced.value("advancedOptimus", Json()).is_object();
@@ -1107,7 +1106,7 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Unlocks the Advanced Optimus switch the BIOS hides, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. Takes effect at the next Windows restart. The BIOS resets it at every start, so MechControl sets it again and restarts the GPU. The screen goes black briefly when it changes GPU, and the brightness keys do not work on the NVIDIA side.",
+                L"Patches the BIOS's hidden display switch in memory, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. The brightness keys do not work on the NVIDIA side.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
@@ -2766,20 +2765,20 @@ private:
             if (offset.value("available", false))
                 value(voltageOffsetId, offset.value("millivolts", 0), 0, offset.value("max", 0));
             voltageText_ = w(offset.value("note", std::string{}));
-            // The G-SYNC key and Advanced Optimus: the box, and why it is unavailable, the last outcome or where it
-            // was tested.
+            // The G-SYNC key and Advanced Optimus: the box, and why it is unavailable, the last outcome or that the
+            // model is untested.
             auto display = [&](const char* name, int id, std::wstring& text, bool& error) {
                 auto f = advanced.value(name, Json());
                 if (!f.is_object()) return;
                 bool available = f.value("available", false), on = f.value("enabled", false);
                 checked(id, on);
                 enable(id, available || on);
-                auto tested = w(f.value("tested", std::string{})), note = w(f.value("note", std::string{}));
+                auto note = w(f.value("note", std::string{}));
                 error = !available || !note.empty();
-                text = !available        ? L"Unavailable: " + w(f.value("reason", std::string{})) + L"."
-                       : !note.empty()   ? note + (note.ends_with(L".") ? L"" : L".")
-                       : !tested.empty() ? L"Tested on " + tested + L"."
-                                         : std::wstring(L"Not tested on this model.");
+                text = !available      ? L"Unavailable: " + w(f.value("reason", std::string{})) + L"."
+                       : !note.empty() ? note + (note.ends_with(L".") ? L"" : L".")
+                       : f.value("tested", std::string{}).empty() ? L"Not tested on this model."
+                                                                  : std::wstring();
             };
             display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
             display("advancedOptimus", optimusId, optimusText_, optimusError_);
@@ -3919,7 +3918,7 @@ private:
     std::map<int, int> detectedMa_;
     std::wstring cpuNote_, cpuPreset_, powerHint_, liveReason_, powerKey_, dlppcTip_, bypassText_, voltageText_;
     bool bypassError_ = false; // The bypass status reports a failure to clear.
-    // The G-SYNC key and Advanced Optimus: why each is unavailable, its last outcome or where it was tested.
+    // The G-SYNC key and Advanced Optimus: why each is unavailable, its last outcome or that the model is untested.
     std::wstring gsyncText_, optimusText_;
     bool gsyncError_ = false, optimusError_ = false, backlightShown_ = false;
     bool advanced_ = false;
