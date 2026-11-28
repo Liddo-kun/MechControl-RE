@@ -22,6 +22,7 @@
     "ecBypass": "0x780", "ecBypassLimits": "0x781", "acStatus": "0x490", "ecRunState": "0x6E6"
   },
   "ecBypass": { "value": "0xA2", "ecVersions": ["112.0-117.0"] },
+  "advancedOptimus": { "panelFirmware": { "E509:0D5A": "B46B" } },
   "fanTable": {
     "format": "RamFan1",
     "cpuTempUpBase": "0xF00", "cpuTempDownBase": "0xF10", "cpuDutyBase": "0xF20",
