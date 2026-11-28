@@ -94,6 +94,10 @@ public:
     ~Api();
     Api(const Api&) = delete;
     Api& operator=(const Api&) = delete;
+    // Set while a command the user started runs: NVIDIA work then wakes a GPU that Windows powered down. Automatic
+    // work leaves it down, because waking it soon after a power-down can lose the display (gpu_keepawake.cpp).
+    static inline bool wake = false;
+    void power_up();
     Identity identity;
     void reinitialize();
     void reconnect(); // reinitialize() after a GPU restart, tried for 5 s while the driver comes back.

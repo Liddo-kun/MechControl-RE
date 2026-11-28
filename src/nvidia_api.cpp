@@ -53,22 +53,37 @@ struct Api::Native {
         if (!m) throw std::runtime_error("NVIDIA system library unavailable");
         return m;
     }
-    void call_guarded(uint32_t id, Bytes& guarded, bool platform = false) {
+    int call_guarded(uint32_t id, Bytes& guarded, bool platform = false) {
         int s = platform ? resolve<int(__cdecl*)(void*)>(id)(guarded.data() + 4096)
                          : resolve<int(__cdecl*)(void*, void*)>(id)(gpu, guarded.data() + 4096);
         require(std::all_of(guarded.begin(), guarded.begin() + 4096, [](auto v) { return v == 0xcd; }) &&
                     std::all_of(guarded.end() - 4096, guarded.end(), [](auto v) { return v == 0xcd; }),
                 "buffer overrun");
-        check(s, "packet call");
+        return s;
     }
     void call(uint32_t id, Bytes& b, bool platform = false) {
         // The V/F curve packets are up to 1.4 MB; they get a buffer of their own so that the kept one stays small.
         Bytes large;
         auto& guarded = b.size() > 0x10000 ? large : scratch;
-        guarded.assign(b.size() + 8192, 0xcd);
-        std::copy(b.begin(), b.end(), guarded.begin() + 4096);
-        call_guarded(id, guarded, platform);
+        for (bool woken = false;; woken = true) {
+            guarded.assign(b.size() + 8192, 0xcd);
+            std::copy(b.begin(), b.end(), guarded.begin() + 4096);
+            int s = call_guarded(id, guarded, platform);
+            if (s != -220 || !Api::wake || woken) {
+                check(s, "packet call");
+                break;
+            }
+            power_up();
+        }
         std::copy(guarded.begin() + 4096, guarded.end() - 4096, b.begin());
+    }
+    // A GPU that Windows powered down refuses most packets with -220 (not powered) and stays down; a few answer with
+    // empty data. The public temperature read powers it up, in up to 3 s. With the panel on the integrated GPU in the
+    // Dynamic display mode the driver powers it down again about 250 ms after the last call
+    // (re/advanced-optimus/scripts/nv_sleep_probe.ps1, 2026-11-28).
+    void power_up() {
+        auto thermal = packet(68, 0x20044);
+        resolve<int(__cdecl*)(void*, int, void*)>(0xe3640a56)(gpu, 15, thermal.data());
     }
     uint32_t enforced(void* device) {
         uint32_t value = 0;
@@ -282,6 +297,9 @@ Api::Api() {
     identity.driver = ver;
 }
 Api::~Api() = default;
+void Api::power_up() {
+    if (native_) native_->power_up();
+}
 void Api::reconnect() {
     for (int i = 0;; ++i) try {
             reinitialize();

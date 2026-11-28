@@ -62,7 +62,11 @@ void Controller::nvidia_work(const std::function<void()>& work) {
                 "NVIDIA limits changed without active verification; restart Windows and reopen MechControl before normal GPU changes";
     };
     try {
-        run_blocking_(work);
+        run_blocking_([&] {
+            // For a command the user started, a GPU that Windows powered down is powered up first (nv::Api::wake).
+            if (nv::Api::wake && (nvidia_ || api_) && !gpu_awake()) (nvidia_ ? nvidia_->api() : *api_).power_up();
+            work();
+        });
     } catch (...) {
         complete();
         throw;

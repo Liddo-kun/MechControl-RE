@@ -1372,6 +1372,7 @@ ControlResult Controller::execute(const ControlCommand& command) {
         writes_started_ = false;
         application_completed_ = false;
         bool was_tripped = thermal_->tripped();
+        Raised wake(nv::Api::wake);
         try {
             result = handle();
             thermal_->enforce(true);
