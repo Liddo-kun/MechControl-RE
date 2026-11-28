@@ -74,6 +74,8 @@ struct Platform : mech::optimus::Platform {
     std::optional<mech::optimus::Panel> panel() override { return screen; }
     Bytes panel_edid() override { return screen_edid; }
     std::optional<bool> panel_on_nvidia() override { return on_nvidia; }
+    std::optional<uint16_t> firmware = uint16_t(0xB46B);
+    std::optional<uint16_t> panel_firmware() override { return on_nvidia == true ? firmware : std::nullopt; }
     Bytes key() override { return stored; }
     void set_key(const Bytes& b) override {
         ++key_writes;

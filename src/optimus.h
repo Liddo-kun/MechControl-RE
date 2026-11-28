@@ -73,8 +73,11 @@ public:
     virtual std::optional<Panel> panel() = 0;          // The internal panel
     virtual Bytes panel_edid() = 0;                    // The internal panel's EDID as Windows keeps it; empty if unread
     virtual std::optional<bool> panel_on_nvidia() = 0; // Empty when no active display shows the internal panel
-    virtual Bytes key() = 0;                           // RMemNBSItable; empty when absent
-    virtual void set_key(const Bytes&) = 0;            // Empty deletes the value
+    // The panel's firmware revision, DPCD 0x40A-0x40B, read from the panel while the NVIDIA GPU drives it; empty
+    // while it does not.
+    virtual std::optional<uint16_t> panel_firmware() = 0;
+    virtual Bytes key() = 0;                // RMemNBSItable; empty when absent
+    virtual void set_key(const Bytes&) = 0; // Empty deletes the value
     virtual void restart_gpu() = 0;
     // The BIOS's EC backlight method (WMI class NvWmiBrightness, ACPI AWMI.WMAA in the switching table). Level is
     // the EC's BLLV times 4, 0-800. Source 2 hands the backlight to the EC (BLSC).

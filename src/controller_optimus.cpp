@@ -14,16 +14,10 @@ void Controller::optimus_start() {
     try {
         gsync_reason_ = optimus::gsync_reason(p);
         // The key's payload: the driver compares the host bridge and GPU with the machine and the panel with its EDID.
-        // The panel firmware word comes from the model profile where it is known.
         if (gsync_reason_.empty()) {
             auto panel = p.panel().value();
-            std::optional<uint16_t> firmware;
-            if (const auto& known = session_.profile.advanced_optimus)
-                if (auto i = known->panel_firmware.find(optimus::hex4(panel.manufacturer) + ":" +
-                                                        optimus::hex4(panel.product));
-                    i != known->panel_firmware.end())
-                    firmware = i->second;
-            gsync_payload_ = optimus::payload(p.host_bridge().value(), p.gpu().value(), panel, firmware);
+            gsync_panel_ = optimus::hex4(panel.manufacturer) + ":" + optimus::hex4(panel.product);
+            gsync_payload_ = optimus::payload(p.host_bridge().value(), p.gpu().value(), panel, panel_firmware());
         }
     } catch (const std::exception& ex) {
         gsync_reason_ = std::string("the check failed: ") + ex.what();
@@ -71,6 +65,7 @@ void Controller::optimus_start() {
     bool gsync = gsync_reason_.empty() && settings.gsync_key, optimus = offered && settings.advanced_optimus;
     bool changed = false;
     if (gsync) try {
+            panel_read(log);
             changed = gsync_store(true, log);
         } catch (const std::exception& ex) {
             gsync_note_ = ex.what();
@@ -92,6 +87,32 @@ void Controller::optimus_start() {
         }
     else if (log.size() > 21)
         diagnostic_(log);
+}
+// The panel firmware word the driver compares with the panel, and shows an "uncertified display" text with NVIDIA's
+// G-SYNC indicator when they differ: the one read from the panel, else the model profile's, else none ("XXXX").
+std::optional<uint16_t> Controller::panel_firmware() const {
+    const auto& read = store_.settings().panel_firmware;
+    if (auto i = read.find(gsync_panel_); i != read.end()) return i->second;
+    if (const auto& known = session_.profile.advanced_optimus)
+        if (auto i = known->panel_firmware.find(gsync_panel_); i != known->panel_firmware.end()) return i->second;
+    return {};
+}
+// Reads the word from the panel once a run, while the key is on and the NVIDIA GPU drives the panel. One that differs
+// from the payload's is saved and goes into the payload, so the next gsync_store rewrites the key. Failures are logged.
+void Controller::panel_read(std::string& log) {
+    if (firmware_read_ || !gsync_reason_.empty() || !store_.settings().gsync_key) return;
+    try {
+        auto word = optimus_platform_->panel_firmware();
+        if (!word) return;
+        firmware_read_ = true;
+        auto text = optimus::hex4(*word);
+        log += " panel firmware " + text + " read;";
+        if (gsync_payload_.ends_with(text)) return;
+        store_.set_panel_firmware(gsync_panel_, *word);
+        gsync_payload_.replace(gsync_payload_.size() - 4, 4, text);
+    } catch (const std::exception& ex) {
+        log += std::string(" panel firmware not read: ") + ex.what() + ";";
+    }
 }
 // Writes the key, or deletes it, where the driver key holds something else. True when it changed.
 bool Controller::gsync_store(bool on, std::string& log) {
@@ -172,6 +193,7 @@ ControlResult Controller::run(const GsyncKeyApply& c) {
     std::string log = std::string("[G-SYNC key] ") + (c.enabled ? "Turn-on:" : "Turn-off:");
     try {
         gsync_note_.clear();
+        panel_read(log);
         display_pending_ |= gsync_store(c.enabled, log);
         if (!c.enabled) store_.set_gsync_key(false);
     } catch (const std::exception& ex) {
@@ -197,6 +219,21 @@ ControlResult Controller::run(const AdvancedOptimusApply& c) {
     return {.text = std::string("Advanced Optimus ") + (c.enabled ? "on" : "off") + " from the next Windows restart",
             .applied = true,
             .saved = true};
+}
+// A changed firmware word rewrites the key for the driver's next start, as the check box does.
+ControlResult Controller::run(const PanelOnNvidia&) {
+    if (!optimus_platform_ || firmware_read_ || !gsync_reason_.empty() || !store_.settings().gsync_key) return {};
+    std::string log = "[G-SYNC key] Panel on the NVIDIA GPU:", payload = gsync_payload_;
+    panel_read(log);
+    if (log.ends_with(':')) return {}; // Not on the NVIDIA GPU after all
+    if (gsync_payload_ != payload) try {
+            display_pending_ |= gsync_store(true, log);
+            log += " from the next Windows start;";
+        } catch (const std::exception& ex) {
+            log += std::string(" ") + ex.what();
+        }
+    diagnostic_(log);
+    return {};
 }
 // Owned state only. Each is shown where its check passed, where it no longer does while its setting is on, so that it
 // can still be turned off, and where the reason is one the user can fix.

@@ -108,6 +108,7 @@ struct Settings {
     bool vf_intro = true;          // The V/F Curve tab's intro card, until it is hidden.
     bool gsync_key = false;        // Opt-in; see Controller::run(const GsyncKeyApply&).
     bool advanced_optimus = false; // Opt-in; see Controller::run(const AdvancedOptimusApply&).
+    std::map<std::string, uint16_t> panel_firmware; // Panel "E509:0D5A" -> firmware word read from it, for the key
     ThermalState thermal;
 };
 #define MECH_JSON(Type)                 \
@@ -149,6 +150,7 @@ public:
     void set_vf_intro(bool open);
     void set_gsync_key(bool enabled);
     void set_advanced_optimus(bool enabled);
+    void set_panel_firmware(const std::string& panel, uint16_t word);
     void rename(int slot, const std::string& name);
     void clear(int slot);
     bool exists(int slot) const;

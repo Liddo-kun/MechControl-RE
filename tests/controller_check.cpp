@@ -1609,10 +1609,12 @@ void advanced_optimus(const std::filesystem::path& root) {
         s.memory = {{dpmf - 5, uint8_t{0x52}}, {dpmf - 4, uint8_t{0x60}}, {dpmf - 3, uint8_t{0x00}},
                     {dpmf - 2, device_low},    {dpmf - 1, uint8_t{0x2C}}, {dpmf, mode}};
     };
-    // B46B from the X6AR55xY profile for panel E509:0D5A.
-    auto expected = o::nbsi_table(
-        o::glob(o::key_text(o::key_name, o::payload({0x8086, 0x7D1C, 0x1D05, 0x5000}, {0x10DE, 0x2C18, 0x1D05, 0x6040},
-                                                    {0xE509, 0x0D5A}, uint16_t{0xB46B}))));
+    auto key = [](uint16_t firmware) {
+        return o::nbsi_table(o::glob(
+            o::key_text(o::key_name, o::payload({0x8086, 0x7D1C, 0x1D05, 0x5000}, {0x10DE, 0x2C18, 0x1D05, 0x6040},
+                                                {0xE509, 0x0D5A}, firmware))));
+    };
+    auto expected = key(0xB46B); // From the X6AR55xY profile for panel E509:0D5A.
     struct Run {
         std::unique_ptr<Rig> rig;
         optimus_fixture::Platform* platform;
@@ -1738,6 +1740,21 @@ void advanced_optimus(const std::filesystem::path& root) {
               status(*hidden.rig->controller, "gsyncKey")["note"].get<std::string>().empty(),
           "in dGPU-only mode Advanced Optimus asks for MSHybrid and is refused, and the key is written with a GPU "
           "restart");
+    // Another revision of the panel: its own word, read once the NVIDIA GPU drives it, replaces the profile's.
+    auto revision = run(
+        "optimus-revision", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },
+        [](optimus_fixture::Platform& p, GpuFixture&) { p.firmware = uint16_t(0xB470); });
+    check(revision.platform->stored == expected && revision.platform->restarts == 1,
+          "with the integrated GPU on the panel, startup writes the key with the profile's word");
+    revision.platform->on_nvidia = true;
+    revision.rig->controller->execute(PanelOnNvidia{});
+    check(revision.platform->stored == key(0xB470) && revision.platform->restarts == 1 &&
+              setting("optimus-revision", "panelFirmware")["E509:0D5A"] == 0xB470 &&
+              revision.rig->controller->execute(GpuUnlock{false}).code == 1,
+          "when the NVIDIA GPU takes the panel, the word read from it is saved and rewrites the key for the next "
+          "Windows start, without a GPU restart");
+    auto reread = run("optimus-revision", nullptr, [&](State& st) { memory(st, 3); });
+    check(reread.platform->stored == key(0xB470), "the next start writes the key with the saved word");
     auto fixed = run(
         "optimus-fixed", nullptr, [&](State& st) { memory(st, 3); },
         [](optimus_fixture::Platform& p, GpuFixture&) { p.screen_edid = optimus_fixture::edid(false); });

@@ -9,6 +9,7 @@
 #include "wmi.h"
 #include <algorithm>
 #include <charconv>
+#include <cstring>
 #include <variant>
 
 namespace mech::optimus {
@@ -401,6 +402,43 @@ public:
     std::optional<bool> panel_on_nvidia() override {
         auto a = panel_adapter();
         return a ? std::optional(a->nvidia()) : std::nullopt;
+    }
+    // Through the driver's private DisplayPort AUX call (request layout from cnbright/gpu_aux, MIT): version 0x10028,
+    // display ID, command 1 (native read), address, 16 data bytes, length - 1, result. NVAPI counts initializations, so
+    // this one leaves the library loaded for nv::Api.
+    std::optional<uint16_t> panel_firmware() override {
+        auto a = panel_adapter();
+        if (!a || !a->nvidia()) return {};
+        auto nvapi = LoadLibraryExW(L"nvapi64.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto query = nvapi ? reinterpret_cast<void*(__cdecl*)(uint32_t)>(GetProcAddress(nvapi, "nvapi_QueryInterface"))
+                           : nullptr;
+        auto get = [&](uint32_t id) {
+            auto f = query ? query(id) : nullptr;
+            if (!f) throw std::runtime_error("NVAPI lacks the DisplayPort read");
+            return f;
+        };
+        auto check = [](int status, const char* name) {
+            if (status)
+                throw std::runtime_error(std::string("NVAPI ") + name + " failed (" + std::to_string(status) + ")");
+        };
+        check(reinterpret_cast<int(__cdecl*)()>(get(0x0150e828))(), "Initialize");
+        auto name = config::utf8(a->display);
+        uint32_t id = 0;
+        check(reinterpret_cast<int(__cdecl*)(const char*, uint32_t*)>(get(0xae457190))(name.c_str(), &id),
+              "GetDisplayIdByDisplayName");
+        Bytes r(0x68);
+        auto put = [&](size_t at, uint32_t v) { std::memcpy(r.data() + at, &v, 4); };
+        put(0, 0x10028);
+        put(4, id);
+        put(8, 1);
+        put(12, 0x40a);
+        put(32, 1);
+        check(reinterpret_cast<int(__cdecl*)(uint32_t, void*, uint32_t)>(get(0x8eb56969))(id, r.data(),
+                                                                                          uint32_t(r.size())),
+              "DisplayPort read");
+        if (r[36])
+            throw std::runtime_error("The panel did not answer the DisplayPort read (" + std::to_string(r[36]) + ")");
+        return uint16_t(r[16] << 8 | r[17]);
     }
     Bytes key() override { return nv::Store::nbsi_table(); }
     void set_key(const Bytes& table) override { nv::Store::set_nbsi_table(table); }

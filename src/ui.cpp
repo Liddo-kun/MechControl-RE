@@ -3071,6 +3071,7 @@ private:
         auto panel = optimus::panel_adapter();
         if (!panel) return; // Not shown, for example during a switch: the side it was last on stands.
         bool fromNvidia = panelNvidia_ && !panel->nvidia();
+        if (!panelNvidia_ && panel->nvidia() && worker_) worker_->request(PanelOnNvidia{});
         panelNvidia_ = panel->nvidia();
         auto setting = state_.value("advanced", Json::object()).value("advancedOptimus", Json());
         if (fromNvidia && setting.is_object() && setting.value("enabled", false))

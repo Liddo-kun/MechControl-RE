@@ -235,10 +235,11 @@ void to_json(Json& j, const ThermalState& v) {
     OPT("LastTrip", last_trip);
 }
 void to_json(Json& j, const Settings& v) {
-    j = {{"lastProfile", v.last_slot},    {"disableDlppc", v.disable_dlppc}, {"gpuKeepAwake", v.gpu_keep_awake},
-         {"chargeLimit", v.charge_limit}, {"acAutoBoot", v.ac_auto_boot},    {"checkForUpdates", v.update_check},
-         {"vfIntroShown", v.vf_intro},    {"gsyncKey", v.gsync_key},         {"advancedOptimus", v.advanced_optimus},
-         {"thermalProtection", v.thermal}};
+    j = {
+        {"lastProfile", v.last_slot},        {"disableDlppc", v.disable_dlppc}, {"gpuKeepAwake", v.gpu_keep_awake},
+        {"chargeLimit", v.charge_limit},     {"acAutoBoot", v.ac_auto_boot},    {"checkForUpdates", v.update_check},
+        {"vfIntroShown", v.vf_intro},        {"gsyncKey", v.gsync_key},         {"advancedOptimus", v.advanced_optimus},
+        {"panelFirmware", v.panel_firmware}, {"thermalProtection", v.thermal}};
     j["profileNames"] = Json::array();
     for (const auto& n : v.names) j["profileNames"].push_back(nullable(n));
 }
@@ -352,6 +353,7 @@ void ProfileStore::load_settings() {
             read_field(root, "vfIntroShown", s.vf_intro);
             read_field(root, "gsyncKey", s.gsync_key);
             read_field(root, "advancedOptimus", s.advanced_optimus);
+            read_field(root, "panelFirmware", s.panel_firmware);
             if (auto i = root.find("thermalProtection"); i != root.end()) {
                 object(*i);
                 auto& t = s.thermal;
@@ -434,6 +436,11 @@ void ProfileStore::set_ac_auto_boot(bool value) { set(&Settings::ac_auto_boot, v
 void ProfileStore::set_update_check(bool value) { set(&Settings::update_check, value); }
 void ProfileStore::set_gsync_key(bool value) { set(&Settings::gsync_key, value); }
 void ProfileStore::set_advanced_optimus(bool value) { set(&Settings::advanced_optimus, value); }
+void ProfileStore::set_panel_firmware(const std::string& panel, uint16_t word) {
+    auto words = settings_.panel_firmware;
+    words[panel] = word;
+    set(&Settings::panel_firmware, words);
+}
 void ProfileStore::set_vf_intro(bool value) { set(&Settings::vf_intro, value); }
 void ProfileStore::rename(int slot, const std::string& name) {
     slot_path(slot);

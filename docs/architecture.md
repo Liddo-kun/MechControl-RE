@@ -197,7 +197,10 @@ lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVID
 The profile's `advancedOptimus` only records known panel firmware words.
 - The G-SYNC key (`gsyncKey`) needs readable host bridge, GPU and panel IDs and a panel EDID that
   declares adaptive sync, not the display switch. It writes `RMemNBSItable` in the NVIDIA driver key
-  (off deletes it). It removes the driver's "G-SYNC test mode" text only with `nv::display_entry`, one
+  (off deletes it). Its panel firmware word is read from the panel (DPCD `0x40A`, through NVIDIA's
+  DisplayPort AUX call) once a run while the NVIDIA GPU drives it: at startup, at turn-on, or on the
+  UI's `PanelOnNvidia` after a switch. A word that differs from the profile's is saved
+  (`panelFirmware` in `settings.json`) and rewrites the key for the next Windows start. It removes the driver's "G-SYNC test mode" text only with `nv::display_entry`, one
   more `romOverride` record beside the unlock's (`nv::Power::display_entry`); `nv::Bios::parse` allows
   the byte sum that record breaks. Without NVIDIA overrides the key goes alone.
 - Advanced Optimus (`advancedOptimus`) parses the DSDT and SSDTs under `HKLM\HARDWARE\ACPI` and needs
