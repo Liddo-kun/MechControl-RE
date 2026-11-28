@@ -1106,7 +1106,7 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Patches the BIOS's hidden display switch in memory, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. The brightness keys do not work on the NVIDIA side.",
+                L"Patches the BIOS's hidden display switch in memory, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. While the NVIDIA GPU drives the screen, set its brightness with the slider below.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
