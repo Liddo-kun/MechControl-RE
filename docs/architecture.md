@@ -197,16 +197,20 @@ lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVID
 The profile's `advancedOptimus` only records where they were tested and known panel firmware words.
 - The G-SYNC key (`gsyncKey`) needs readable host bridge, GPU and panel IDs and a panel EDID that
   declares adaptive sync, not the display switch. It writes `RMemNBSItable` in the NVIDIA driver key
-  (off deletes it), and with it `nv::display_entry` as one more `romOverride` record beside the
-  unlock's (`nv::Power::display_entry`), which removes the driver's "G-SYNC test mode" text;
-  `nv::Bios::parse` allows the byte sum that record breaks. Without NVIDIA overrides the key goes alone.
+  (off deletes it). It removes the driver's "G-SYNC test mode" text only with `nv::display_entry`, one
+  more `romOverride` record beside the unlock's (`nv::Power::display_entry`); `nv::Bios::parse` allows
+  the byte sum that record breaks. Without NVIDIA overrides the key goes alone.
 - Advanced Optimus (`advancedOptimus`) parses the DSDT and SSDTs under `HKLM\HARDWARE\ACPI` and needs
   the switch's SSDT, the Uniwill driver's memory methods, a DPMF byte in system memory and VEND 10DE
-  before it. It sets DPMF 3 -> 4 (`WriteGuard::display_mode`, read back) at startup, from its check
-  box and after a resume that reset it.
+  before it. It sets DPMF 3 -> 4 (`WriteGuard::display_mode`, read back) at startup and after a
+  resume that reset it.
+- The display entry is staged while either setting is on, because the driver's switch to the NVIDIA
+  GPU has failed without it, and removed when both are off.
 
-The driver reads both only when it starts, so a change restarts the GPU through `nv::restart_device`,
-once for both at startup, and the delayed GPU check restores what that resets. After a live switch
+The driver reads all of this only when it starts. A GPU restart while Windows runs has left the screen
+black, so the check boxes only write the registry for the next Windows start, and the resume path
+only rewrites the byte. Startup restarts the GPU through `nv::restart_device` once when it changed the
+key, entry or byte, and the delayed GPU check restores what that resets. After a live switch
 the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
 DPMF reads 4 and NVIDIA drives the panel, the Power tab shows a backlight slider that calls the
 BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC, `BLSC`).

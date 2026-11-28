@@ -1098,7 +1098,7 @@ private:
         s.check(gsyncId, gsync, font_);
         if (gsync) {
             note(
-                L"Stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key, where the BIOS has none. It only has an effect while the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of the display switch), and from the next GPU or Windows start, so MechControl restarts the GPU when you change it. Not supported by the laptop maker.",
+                L"Stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key, where the BIOS has none. It only has an effect while the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of the display switch), from the next Windows start. Not supported by the laptop maker.",
                 muted, ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
@@ -1107,7 +1107,7 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, where the BIOS hides this. At every start, and after a sleep that reset it, MechControl sets a BIOS byte in memory and restarts the GPU. Not supported by the laptop maker: switching back to Intel blanks the screen for a few seconds while MechControl restores the picture, and the brightness keys do nothing on the NVIDIA side.",
+                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, where the BIOS hides this, from the next Windows start. At every start MechControl sets a BIOS byte in memory and restarts the GPU, and it sets the byte again after a sleep that reset it. Not supported by the laptop maker: switching back to Intel blanks the screen for a few seconds while MechControl restores the picture, and the brightness keys do nothing on the NVIDIA side.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
@@ -2408,13 +2408,13 @@ private:
             if (id == gsyncId) {
                 if (!on ||
                     confirm(
-                        L"Turn on G-SYNC for the laptop screen?\n\nMechControl stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key. Nothing is flashed. The driver reads it when the GPU starts, so MechControl restarts the GPU now (the screen may blink and GPU applications may close). Turning it off removes the key.\n\nThe laptop maker does not support this.",
+                        L"Turn on G-SYNC for the laptop screen?\n\nMechControl stores a G-SYNC key for this laptop's chipset, GPU and screen in the NVIDIA driver's registry key. Nothing is flashed. The driver reads it when the GPU starts, so it takes effect at the next Windows restart. Turning it off removes the key, also from the next Windows restart.\n\nThe laptop maker does not support this.",
                         L"G-SYNC key"))
                     request(GsyncKeyApply{on});
             } else if (
                 !on ||
                 confirm(
-                    L"Turn on Advanced Optimus?\n\nMechControl writes a BIOS byte in memory at every start and after sleep and restarts the GPU (the screen may blink and GPU applications may close). Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel blanks the screen for a few seconds while MechControl restores the picture.",
+                    L"Turn on Advanced Optimus?\n\nFrom the next Windows restart, MechControl writes a BIOS byte in memory at every start and restarts the GPU (the screen may blink), and writes it again after a sleep that reset it. Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel blanks the screen for a few seconds while MechControl restores the picture.",
                     L"Advanced Optimus"))
                 request(AdvancedOptimusApply{on});
             break;

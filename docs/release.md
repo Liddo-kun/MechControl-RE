@@ -119,18 +119,19 @@ driver 621.24). Nothing is flashed.
 the NVIDIA driver's registry key, for laptops whose BIOS has none. It appears with an NVIDIA GPU
 and a screen that declares adaptive sync, in any BIOS display mode. It only has an effect while
 the NVIDIA GPU drives the screen (dGPU mode, or the NVIDIA side of Advanced Optimus), from the next
-GPU or Windows start: MechControl restarts the GPU when you change it (the screen blinks). Turning
-it off removes the key the same way. With the key it adds one entry to the GPU BIOS as the driver
-loads it (a driver registry record like the GPU unlock's), which laptops sold with G-SYNC have;
-without it the driver shows a red "G-SYNC test mode" text on the screen. Where MechControl's NVIDIA
-controls are unavailable it cannot add the entry and says so under the box.
+Windows start. Turning it off removes the key, also from the next Windows start. With the key, and
+with Advanced Optimus, it adds one entry to the GPU BIOS as the driver loads it (a driver registry
+record like the GPU unlock's), which laptops sold with G-SYNC have; without it the driver shows a red
+"G-SYNC test mode" text on the screen. Where MechControl's NVIDIA controls are unavailable it cannot
+add the entry and says so under the box.
 
 **Advanced Optimus** is for laptops whose BIOS has the display switch but hides it. With it on,
 NVIDIA Control Panel's **Manage Display Mode** moves the laptop screen between the Intel and
 NVIDIA GPUs while Windows runs. It appears only when the BIOS is in its hybrid display mode
-(MSHybrid) and its ACPI tables have everything it needs. At every start, and after a sleep that
-reset it, MechControl sets the BIOS's display-mode byte in memory and restarts the GPU. Turning it
-off stops that; the byte resets at the next Windows restart. When the screen moves back to Intel,
+(MSHybrid) and its ACPI tables have everything it needs. It takes effect at the next Windows start:
+MechControl then sets the BIOS's display-mode byte in memory and restarts the GPU (the screen
+blinks), and sets the byte again after a sleep that reset it. Turning it off stops that; the byte
+resets at the next Windows restart. When the screen moves back to Intel,
 MechControl changes its refresh rate and back to restore the picture, which would otherwise stay
 frozen; the screen is black for a few seconds. On the NVIDIA side the brightness keys do
 nothing; **Screen backlight (NVIDIA side)** appears there and sets the backlight through the BIOS's

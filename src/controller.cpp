@@ -1307,14 +1307,11 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         }
     if (optimus_at_ && now >= optimus_at_) {
         optimus_at_ = 0;
-        // Some resumes run the BIOS code that sets the display-mode byte back to 3.
-        // The G-SYNC key is in the registry and survives.
+        // Some resumes run the BIOS code that sets the display-mode byte back to 3. The running driver keeps what it
+        // read at its start, so the byte is only put back for the driver's next start.
         if (optimus_reason_.empty() && store_.settings().advanced_optimus) try {
                 std::string log = "[Advanced Optimus] After resume:";
-                if (session_.transport().read_memory(dpmf_) == optimus::hybrid && optimus_byte(log)) {
-                    optimus_restart(log);
-                    optimus_note_.clear();
-                }
+                if (session_.transport().read_memory(dpmf_) == optimus::hybrid && optimus_byte(log)) diagnostic_(log);
             } catch (const std::exception& ex) {
                 optimus_note_ = ex.what();
                 diagnostic_(std::string("[Advanced Optimus] After resume: ") + ex.what());

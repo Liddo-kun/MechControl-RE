@@ -411,6 +411,7 @@ private:
     config::Json temp_target_status();
     void optimus_start();
     bool gsync_store(bool on, std::string& log);
+    bool entry_store(std::string& log);
     bool optimus_byte(std::string& log);
     void optimus_restart(const std::string& log);
     config::Json optimus_status(bool wanted, const std::string& reason, const std::string& note) const;

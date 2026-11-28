@@ -3,8 +3,8 @@
 
 // The G-SYNC key and Advanced Optimus on boards whose BIOS lacks them (optimus.h): two independent opt-in settings.
 // The key needs only an NVIDIA GPU and an adaptive-sync panel; Advanced Optimus needs the display switch's tables and
-// sets the display-mode byte. Both take effect when the NVIDIA driver starts, so a change restarts the GPU. Also the EC
-// backlight for the NVIDIA side of the switch.
+// sets the display-mode byte. Both take effect when the NVIDIA driver starts, so a change waits for the next Windows
+// start: a live GPU restart has left the screen black. Also the EC backlight for the NVIDIA side of the switch.
 namespace mech {
 using namespace config;
 void Controller::optimus_start() {
@@ -55,33 +55,35 @@ void Controller::optimus_start() {
                               (settings.advanced_optimus ? "on" : "off")
                         : "[Advanced Optimus] Not offered: " + optimus_reason_ +
                               (settings.advanced_optimus ? "; the setting stays on, nothing written" : ""));
-    // A key the driver lost (a driver install replaces its key) and the byte the BIOS reset, with one restart.
+    // A key or display entry the driver lost (a driver install replaces its key) and the byte the BIOS reset, with one
+    // restart. The check boxes only write the registry, for the next Windows start.
     std::string log = "[Display] At startup:";
-    bool key = false, byte = false;
-    if (gsync_reason_.empty() && settings.gsync_key) try {
-            key = gsync_store(true, log);
+    bool gsync = gsync_reason_.empty() && settings.gsync_key, optimus = offered && settings.advanced_optimus;
+    bool changed = false;
+    if (gsync) try {
+            changed = gsync_store(true, log);
         } catch (const std::exception& ex) {
             gsync_note_ = ex.what();
             diagnostic_(std::string("[G-SYNC key] At startup: ") + ex.what());
         }
-    if (offered && settings.advanced_optimus) try {
-            byte = optimus_byte(log);
+    if (gsync || optimus) changed |= entry_store(log);
+    if (optimus) try {
+            changed |= optimus_byte(log);
         } catch (const std::exception& ex) {
             optimus_note_ = ex.what();
             diagnostic_(std::string("[Advanced Optimus] At startup: ") + ex.what());
         }
-    if (key || byte) try {
+    if (changed) try {
             optimus_restart(log);
         } catch (const std::exception& ex) {
-            if (key) gsync_note_ = ex.what();
-            if (byte) optimus_note_ = ex.what();
+            if (gsync) gsync_note_ = ex.what();
+            if (optimus) optimus_note_ = ex.what();
             diagnostic_(std::string("[Display] At startup: ") + ex.what());
         }
     else if (log.size() > 21)
         diagnostic_(log);
 }
-// Writes the key and its display entry, or deletes them, where the driver key holds something else. True when
-// something changed.
+// Writes the key, or deletes it, where the driver key holds something else. True when it changed.
 bool Controller::gsync_store(bool on, std::string& log) {
     auto& p = *optimus_platform_;
     optimus::Bytes key;
@@ -95,21 +97,28 @@ bool Controller::gsync_store(bool on, std::string& log) {
         p.set_key(key);
     }
     log += changed ? (on ? " written;" : " G-SYNC key removed;") : (on ? " in place;" : " no G-SYNC key;");
-    // With the key goes the BIOS entry that makes the driver treat the panel as a certified G-SYNC display
-    // (nv::display_entry), among the NVIDIA override records.
+    return changed;
+}
+// The BIOS entry that makes the driver treat the panel as a certified G-SYNC display (nv::display_entry), among the
+// NVIDIA override records, while either box is on: the driver's own switch to the NVIDIA GPU has failed without it
+// (re/advanced-optimus/docs/findings.md). True when it changed.
+bool Controller::entry_store(std::string& log) {
+    auto& settings = store_.settings();
+    bool gsync = settings.gsync_key && gsync_reason_.empty();
+    bool on = gsync || (settings.advanced_optimus && optimus_reason_.empty());
     try {
         auto& driver = open_nvidia();
         bool staged = false;
         nvidia_work([&] { staged = driver.display_entry(on); });
         if (staged) log += on ? " display entry staged;" : " display entry removed;";
-        changed |= staged;
+        return staged;
     } catch (const std::exception& ex) {
         log += std::string(" display entry not ") + (on ? "written: " : "removed: ") + ex.what() + ";";
-        if (on)
+        if (gsync)
             gsync_note_ =
                 std::string("G-SYNC runs in the driver's test mode, with its red text on the screen: ") + ex.what();
+        return false;
     }
-    return changed;
 }
 // DPMF 3 -> 4. True when it changed.
 bool Controller::optimus_byte(std::string& log) {
@@ -151,48 +160,31 @@ ControlResult Controller::run(const GsyncKeyApply& c) {
     // On is kept even if this attempt fails, so the next start tries again; off only once the key is gone.
     if (c.enabled) store_.set_gsync_key(true);
     std::string log = std::string("[G-SYNC key] ") + (c.enabled ? "Turn-on:" : "Turn-off:");
-    bool changed;
     try {
         gsync_note_.clear();
-        changed = gsync_store(c.enabled, log);
+        gsync_store(c.enabled, log);
         if (!c.enabled) store_.set_gsync_key(false);
-        if (changed)
-            optimus_restart(log);
-        else
-            diagnostic_(log);
     } catch (const std::exception& ex) {
         gsync_note_ = ex.what();
         throw;
     }
-    return {.text = c.enabled ? (changed ? "G-SYNC key stored. The GPU was restarted." : "G-SYNC key already in place.")
-                              : (changed ? "G-SYNC key removed. The GPU was restarted." : "No G-SYNC key was stored."),
+    entry_store(log);
+    diagnostic_(log);
+    return {.text = std::string("G-SYNC key ") + (c.enabled ? "on" : "off") + " from the next Windows restart",
             .applied = true,
             .saved = true};
 }
+// The BIOS resets the byte at boot; startup sets it.
 ControlResult Controller::run(const AdvancedOptimusApply& c) {
     if (!optimus_platform_) throw std::runtime_error("Advanced Optimus is not available here");
-    if (!c.enabled) {
-        store_.set_advanced_optimus(false);
-        optimus_note_.clear();
-        diagnostic_("[Advanced Optimus] Off");
-        return {.text = "Advanced Optimus off. The display switch goes at the next Windows restart",
-                .applied = true,
-                .saved = true};
-    }
-    if (!optimus_reason_.empty()) throw std::runtime_error("Advanced Optimus is not available: " + optimus_reason_);
-    store_.set_advanced_optimus(true); // Kept even if this attempt fails: the next start tries again.
-    std::string log = "[Advanced Optimus] Turn-on:";
-    try {
-        optimus_note_.clear();
-        if (optimus_byte(log))
-            optimus_restart(log);
-        else
-            diagnostic_(log);
-    } catch (const std::exception& ex) {
-        optimus_note_ = ex.what();
-        throw;
-    }
-    return {.text = "Advanced Optimus on. Switch the screen in NVIDIA Control Panel, Manage Display Mode",
+    if (c.enabled && !optimus_reason_.empty())
+        throw std::runtime_error("Advanced Optimus is not available: " + optimus_reason_);
+    store_.set_advanced_optimus(c.enabled);
+    optimus_note_.clear();
+    std::string log = std::string("[Advanced Optimus] ") + (c.enabled ? "On:" : "Off:");
+    entry_store(log);
+    diagnostic_(log);
+    return {.text = std::string("Advanced Optimus ") + (c.enabled ? "on" : "off") + " from the next Windows restart",
             .applied = true,
             .saved = true};
 }
