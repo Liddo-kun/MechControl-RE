@@ -1097,8 +1097,9 @@ private:
         if (gsync) s.y += ref(8);
         s.check(gsyncId, gsync, font_);
         if (gsync) {
-            note(L"Generates this laptop's encrypted NVIDIA certification key and loads it into the driver.", muted,
-                 ref(2));
+            note(
+                L"Unlocks NVIDIA Control Panel's G-SYNC option for displays that support adaptive sync by generating this laptop's encrypted NVIDIA certification key, loading it into the driver with a certified-display entry, and restoring both after a driver update.",
+                muted, ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
         bool optimus = expanded && advanced.value("advancedOptimus", Json()).is_object();
@@ -1106,7 +1107,7 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Patches the BIOS's hidden display switch in memory, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. While the NVIDIA GPU drives the screen, set its brightness with the slider below.",
+                L"Patches the BIOS's hidden display switch in memory, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that keep the switching stable. While the NVIDIA GPU drives the screen, set its brightness with the slider below.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
