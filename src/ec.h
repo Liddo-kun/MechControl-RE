@@ -51,9 +51,9 @@ public:
     // Preflight every address before any write. A driver failure is still a partial apply.
     void apply(std::span<const EcWrite> writes);
     // The only memory write the app makes: the BIOS's display-mode byte DPMF from 3 (hybrid) to 4 (Advanced Optimus,
-    // optimus.h), only where the NVIDIA vendor ID 10DE sits four bytes before it. Read back. Returns false, writing
-    // nothing, when the byte already reads 4; throws on any other value.
-    bool display_mode(uint32_t dpmf);
+    // optimus.h), only where the NVIDIA GPU's PCI device ID sits in the two bytes before it. Read back. Returns false,
+    // writing nothing, when the byte already reads 4; throws on any other value.
+    bool display_mode(uint32_t dpmf, uint16_t device);
     std::function<bool()> recover;
 
 private:

@@ -201,8 +201,8 @@ The profile's `advancedOptimus` only records known panel firmware words.
   more `romOverride` record beside the unlock's (`nv::Power::display_entry`); `nv::Bios::parse` allows
   the byte sum that record breaks. Without NVIDIA overrides the key goes alone.
 - Advanced Optimus (`advancedOptimus`) parses the DSDT and SSDTs under `HKLM\HARDWARE\ACPI` and needs
-  the switch's SSDT, the Uniwill driver's memory methods, a DPMF byte in system memory and VEND 10DE
-  before it. It sets DPMF 3 -> 4 (`WriteGuard::display_mode`, read back) at startup and after a
+  the switch's SSDT, the Uniwill driver's memory methods, a DPMF byte in system memory and the GPU's PCI
+  device ID in the two bytes before it. It sets DPMF 3 -> 4 (`WriteGuard::display_mode`, read back) at startup and after a
   resume that reset it. Without the switch's SSDT and with the NVIDIA GPU on the panel (a BIOS's
   dGPU-only mode) the box stays, unavailable, and asks for MSHybrid.
 - The display entry is staged while either setting is on, because the driver's switch to the NVIDIA

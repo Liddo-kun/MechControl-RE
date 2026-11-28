@@ -43,9 +43,11 @@ void Controller::optimus_start() {
         if (optimus_reason_.empty()) {
             auto& ec = session_.transport();
             dpmf_ = *tables.dpmf;
-            if (ec.read_memory(dpmf_ + optimus::vend_offset) != 0xDE ||
-                ec.read_memory(dpmf_ + optimus::vend_offset + 1) != 0x10)
-                optimus_reason_ = "the BIOS's NVIDIA vendor ID (VEND) does not read 10DE before its display-mode byte";
+            auto gpu = p.gpu();
+            gpu_device_ = gpu ? gpu->device : 0;
+            if (!gpu || ec.read_memory(dpmf_ - 2) != (gpu_device_ & 0xFF) ||
+                ec.read_memory(dpmf_ - 1) != gpu_device_ >> 8)
+                optimus_reason_ = "the GPU's device ID does not precede the BIOS's display-mode byte";
             else
                 mode = ec.read_memory(dpmf_);
         }
@@ -126,7 +128,7 @@ bool Controller::entry_store(std::string& log) {
 // DPMF 3 -> 4. True when it changed.
 bool Controller::optimus_byte(std::string& log) {
     writes_started_ = true;
-    if (session_.guard->display_mode(dpmf_)) {
+    if (session_.guard->display_mode(dpmf_, gpu_device_)) {
         log += " display-mode byte 3 -> 4;";
         return true;
     }

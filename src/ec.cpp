@@ -147,12 +147,12 @@ void WriteGuard::apply(std::span<const EcWrite> writes) {
             bitfield(w.address, w.mask, w.value);
     }
 }
-bool WriteGuard::display_mode(uint32_t dpmf) {
+bool WriteGuard::display_mode(uint32_t dpmf, uint16_t device) {
     if (read_only_) throw std::runtime_error("EC diagnostic session is read-only");
     if (dpmf < 4) throw std::runtime_error("Display-mode byte address out of range");
-    if (ec_.read_memory(dpmf - 4) != 0xDE || ec_.read_memory(dpmf - 3) != 0x10)
-        throw std::runtime_error("No NVIDIA vendor ID before the display-mode byte at " + config::hex_text(dpmf, 8) +
-                                 "; nothing written");
+    if (ec_.read_memory(dpmf - 2) != (device & 0xFF) || ec_.read_memory(dpmf - 1) != device >> 8)
+        throw std::runtime_error("The GPU's device ID is not before the display-mode byte at " +
+                                 config::hex_text(dpmf, 8) + "; nothing written");
     auto mode = ec_.read_memory(dpmf);
     if (mode == 4) return false;
     if (mode != 3)

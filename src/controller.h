@@ -465,6 +465,7 @@ private:
     std::string optimus_reason_ = "no NVIDIA GPU found", optimus_note_;
     bool optimus_dgpu_ = false;    // The BIOS's dGPU-only mode, where it does not load the display switch table
     uint32_t dpmf_ = 0;            // The display-mode byte's address where Advanced Optimus is offered.
+    uint16_t gpu_device_ = 0;      // The NVIDIA GPU's PCI device ID, which the BIOS keeps before that byte.
     ULONGLONG optimus_at_ = 0;     // The display-mode check after a resume.
     bool display_pending_ = false; // A check box changed the key or entry; no live GPU restart until Windows restarts.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.

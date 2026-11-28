@@ -561,7 +561,7 @@ config::Json diagnostic(EcTransport& ec, Platform& p) {
                     {"reason", c.reason}};
     });
     if (c.dpmf)
-        reading("dpmfArea", [&] { // VEND (2 bytes), device ID, DPMF, SDMF, from DPMF-5
+        reading("dpmfArea", [&] { // The five bytes before DPMF (the GPU's device ID last), DPMF and the two after
             std::string row;
             for (uint32_t a = *c.dpmf - 5; a < *c.dpmf + 3; ++a)
                 row += (row.empty() ? "" : " ") + hex4(ec.read_memory(a)).substr(2);

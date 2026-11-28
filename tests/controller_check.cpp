@@ -1604,12 +1604,10 @@ void auto_boot(const std::filesystem::path& root) {
 void advanced_optimus(const std::filesystem::path& root) {
     using optimus_fixture::dpmf;
     namespace o = mech::optimus;
-    auto memory = [](State& s, uint8_t mode, uint8_t vendor_low = 0xDE) {
-        s.memory = {{dpmf - 4, vendor_low},
-                    {dpmf - 3, uint8_t{0x10}},
-                    {dpmf - 2, uint8_t{0x18}},
-                    {dpmf - 1, uint8_t{0x2C}},
-                    {dpmf, mode}};
+    // The GPU's device ID 2C18 before the byte, after the subsystem ID as on the AMD HYDROC-16.
+    auto memory = [](State& s, uint8_t mode, uint8_t device_low = 0x18) {
+        s.memory = {{dpmf - 5, uint8_t{0x52}}, {dpmf - 4, uint8_t{0x60}}, {dpmf - 3, uint8_t{0x00}},
+                    {dpmf - 2, device_low},    {dpmf - 1, uint8_t{0x2C}}, {dpmf, mode}};
     };
     // B46B from the X6AR55xY profile for panel E509:0D5A.
     auto expected = o::nbsi_table(
@@ -1718,11 +1716,12 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(strange.rig->state->memory_writes.empty() && strange.platform->stored == expected &&
               strange.platform->restarts == 1 && !status(*strange.rig->controller)["note"].get<std::string>().empty(),
           "a display-mode byte that is neither 3 nor 4 is left alone and reported; the key is still written");
-    auto vendor = run("optimus-vend", both, [&](State& st) { memory(st, 3, 0x86); });
-    check(vendor.rig->state->memory_writes.empty() && vendor.platform->stored == expected &&
-              status(*vendor.rig->controller)["available"] == false &&
-              vendor.rig->controller->execute(AdvancedOptimusApply{true}).code == 1,
-          "without 10DE before the byte no memory is written; a stored setting keeps the box to turn it off");
+    auto device = run("optimus-device", both, [&](State& st) { memory(st, 3, 0x86); });
+    check(device.rig->state->memory_writes.empty() && device.platform->stored == expected &&
+              status(*device.rig->controller)["available"] == false &&
+              device.rig->controller->execute(AdvancedOptimusApply{true}).code == 1,
+          "without the GPU's device ID before the byte no memory is written; a stored setting keeps the box to turn "
+          "it off");
     // A board without the display switch, the NVIDIA GPU on the panel (a BIOS's dGPU-only mode).
     auto hidden = run(
         "optimus-hidden", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },

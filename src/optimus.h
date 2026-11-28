@@ -32,8 +32,8 @@ struct Capability {
 };
 Capability inspect(const Tables&);
 bool has_method(std::span<const uint8_t> table, std::string_view name);
-// The NVIDIA vendor ID (VEND, 10DE little-endian) sits four bytes before DPMF in the BIOS's NVIDIA area.
-inline constexpr int vend_offset = -4;
+// The GPU's PCI device ID sits in the two bytes before DPMF in the BIOS's NVIDIA area, on the Intel X6AR55xY and the
+// AMD HYDROC-16; what precedes it differs (the vendor ID 10DE on the first, the subsystem ID on the second).
 inline constexpr uint8_t hybrid = 3, dynamic = 4; // DPMF values
 
 struct Ids {
