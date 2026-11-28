@@ -1098,7 +1098,7 @@ private:
         s.check(gsyncId, gsync, font_);
         if (gsync) {
             note(
-                L"Unlocks NVIDIA Control Panel's G-SYNC option for displays that support adaptive sync by generating this laptop's encrypted NVIDIA certification key, loading it into the driver with a certified-display entry, and restoring both after a driver update.",
+                L"Unlocks the NVCPL G-SYNC option for displays that support adaptive sync by generating this laptop's encrypted NVIDIA certification key, loading it into the driver with a certified-display entry, and restoring both after a driver update.",
                 muted, ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
@@ -1107,8 +1107,10 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Patches the BIOS's hidden display switch in memory, so NVIDIA Control Panel (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that keep the switching stable. While the NVIDIA GPU drives the screen, set its brightness with the slider below.",
+                L"Patches the BIOS's hidden display switch in memory, so NVCPL (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that keep the switching stable.",
                 muted, ref(2));
+            s.y = s.paragraph(L"While the NVIDIA GPU drives the screen, set its brightness with the slider below.",
+                              noteLeft, s.y + ref(2), noteLeft + wrap, muted, bold_);
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
         s.slide(backlightId, s.columns({backlightId}, L"100 %"), expanded && backlightShown_);
