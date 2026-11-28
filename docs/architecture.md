@@ -214,8 +214,9 @@ wrote something `configure_gpu` refuses the NVIDIA limits' GPU restart until the
 path only rewrites the byte. Startup restarts the GPU through `nv::restart_device` once when it changed the
 key, entry or byte, and the delayed GPU check restores what that resets. After a live switch
 the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
-DPMF reads 4 and NVIDIA drives the panel, the Power tab shows a backlight slider that calls the
-BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC, `BLSC`).
+DPMF reads 4, Windows' brightness control does nothing on either GPU, and the Power tab shows a
+backlight slider that calls the BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC,
+`BLSC`).
 `update.*` is the update notice on the About tab; it only reports a newer release and never downloads
 anything. With the daily check on (`checkForUpdates` in `settings.json`, on by default; the controller
 only stores it) a UI timer asks a minute after start, then a day after each check; a failed check is

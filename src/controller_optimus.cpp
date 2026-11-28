@@ -197,12 +197,11 @@ Json Controller::optimus_status(bool wanted, const std::string& reason, const st
     if (!reason.empty() && !wanted && !fixable) return nullptr;
     return {{"available", reason.empty()}, {"reason", reason}, {"enabled", wanted}, {"note", note}};
 }
-// The backlight slider exists only while the NVIDIA GPU drives the panel in the Dynamic display mode (DPMF 4, set by
-// this app or anything else): the BIOS method then reports the EC as the backlight's source. Elsewhere the GPU's own
-// brightness control works.
+// The backlight slider exists only in the Dynamic display mode (DPMF 4, set by this app or anything else): the BIOS
+// method then reports the EC as the backlight's source and Windows' brightness control does nothing, whichever GPU
+// drives the panel. Elsewhere Windows' control works.
 bool Controller::backlight_live() {
-    return optimus_reason_.empty() && session_.transport().read_memory(dpmf_) == optimus::dynamic &&
-           optimus_platform_->panel_on_nvidia() == true;
+    return optimus_reason_.empty() && session_.transport().read_memory(dpmf_) == optimus::dynamic;
 }
 Json Controller::backlight_status() {
     try {
@@ -217,8 +216,7 @@ ControlResult Controller::run(const BacklightApply& c) {
     // Not lower: a dark screen would hide the slider that brings it back.
     if (c.percent < 10 || c.percent > 100) throw std::out_of_range("Backlight must be 10-100%");
     if (!backlight_live())
-        throw std::runtime_error("The NVIDIA GPU does not drive the screen in the Dynamic display mode; use Windows' "
-                                 "brightness control");
+        throw std::runtime_error("The Dynamic display mode is not on; use Windows' brightness control");
     writes_started_ = true;
     optimus_platform_->set_brightness(c.percent * 8);
     diagnostic_("[Backlight] " + std::to_string(c.percent) + "% through the BIOS's EC method");

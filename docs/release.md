@@ -123,8 +123,8 @@ GPU and a screen that declares adaptive sync, and works while the NVIDIA GPU dri
 **Unlock Advanced Optimus** unlocks the display switch the BIOS hides (BIOS in its MSHybrid mode), so
 NVIDIA Control Panel's **Manage Display Mode** can move the screen between the Intel and NVIDIA GPUs
 without a restart. The BIOS resets it at every start, so MechControl sets it again and restarts the
-GPU. The screen goes black briefly when it changes GPU. On the NVIDIA side the brightness keys do
-nothing; **Screen backlight (NVIDIA side)** sets the backlight instead.
+GPU. The screen goes black briefly when it changes GPU. With it on, Windows' brightness
+control and the brightness keys do nothing; **Screen backlight** sets the backlight instead.
 
 ## V/F curve
 

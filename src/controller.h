@@ -75,8 +75,8 @@ struct GsyncKeyApply {
 struct AdvancedOptimusApply {
     bool enabled;
 };
-// The panel backlight through the BIOS's EC method, while the NVIDIA GPU drives the panel in the Dynamic display mode
-// and its brightness keys do nothing. Percent; not saved.
+// The panel backlight through the BIOS's EC method, in the Dynamic display mode, where Windows' brightness control
+// does nothing. Percent; not saved.
 struct BacklightApply {
     int percent;
 };

@@ -708,7 +708,7 @@ private:
         check(0, coolerFlagId, L"Tell the EC a liquid cooler is connected");
         check(0, gsyncId, L"Unlock G-SYNC on the laptop screen");
         check(0, optimusId, L"Unlock Advanced Optimus");
-        slider(0, backlightId, L"Screen backlight (NVIDIA side)", 10, 100, 100);
+        slider(0, backlightId, L"Screen backlight", 10, 100, 100);
         tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr,
                                    instance_, nullptr);
@@ -1109,8 +1109,9 @@ private:
             note(
                 L"Patches the BIOS's hidden display switch in memory, so NVCPL (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that keep the switching stable.",
                 muted, ref(2));
-            s.y = s.paragraph(L"While the NVIDIA GPU drives the screen, set its brightness with the slider below.",
-                              noteLeft, s.y + ref(2), noteLeft + wrap, muted, bold_);
+            s.y = s.paragraph(
+                L"With this on, use the slider below for screen brightness; Windows' own control stops working.",
+                noteLeft, s.y + ref(2), noteLeft + wrap, muted, bold_);
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
         s.slide(backlightId, s.columns({backlightId}, L"100 %"), expanded && backlightShown_);
@@ -2783,7 +2784,7 @@ private:
             };
             display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
             display("advancedOptimus", optimusId, optimusText_, optimusError_);
-            // The EC backlight, while the NVIDIA GPU drives the screen in the Dynamic display mode.
+            // The EC backlight, in the Dynamic display mode.
             auto light = state_.value("backlight", Json());
             bool shown = light.is_object() && light.contains("percent");
             if (shown) value(backlightId, std::clamp(light["percent"].get<int>(), 10, 100), 10, 100);

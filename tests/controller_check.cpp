@@ -1669,7 +1669,7 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.presentation(true, false, 0)["backlight"]["percent"] == 100 && c.execute(BacklightApply{50}).code == 0 &&
               off.platform->level == 400 && off.platform->source == 2 && c.execute(BacklightApply{5}).code == 1 &&
               off.platform->level == 400,
-          "with the NVIDIA GPU on the panel the backlight slider shows and sets the EC level, never below 10%");
+          "in the Dynamic display mode the backlight slider shows and sets the EC level, never below 10%");
     check(c.execute(GsyncKeyApply{false}).code == 0 && off.platform->stored.empty() && off.gpu->entry &&
               setting("optimus-off", "gsyncKey") == false,
           "turning the key off deletes it but keeps the display entry while Advanced Optimus is on");
@@ -1679,8 +1679,12 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.execute(GpuUnlock{false}).code == 1 && off.gpu->enabled && off.gpu->restarts == 0,
           "after a check box change the GPU unlock refuses its GPU restart until Windows restarts");
     off.platform->on_nvidia = false;
+    check(c.presentation(true, false, 0)["backlight"]["percent"] == 50 && c.execute(BacklightApply{60}).code == 0 &&
+              off.platform->level == 480,
+          "the backlight slider also works with Intel on the panel");
+    s.memory[dpmf] = 3;
     check(c.presentation(true, false, 0)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
-          "with Intel on the panel there is no backlight slider");
+          "outside the Dynamic display mode there is no backlight slider");
 
     auto on = run("optimus-start", both, [&](State& st) { memory(st, 3); });
     check(on.rig->state->memory[dpmf] == 4 && on.platform->stored == expected && on.platform->restarts == 1,

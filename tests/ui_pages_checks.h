@@ -167,7 +167,7 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     check(IsWindowVisible(get(gsyncId)) && checked(gsyncId) && IsWindowVisible(get(optimusId)) && checked(optimusId) &&
               g.top < o.top && IsWindowVisible(get(backlightId)) && number(backlightId) == 60 &&
               text(get(backlightId + 1000)) == L"60 %",
-          "G-SYNC shows above Advanced Optimus and, with the NVIDIA GPU on the panel, the backlight slider");
+          "G-SYNC shows above Advanced Optimus and, in the Dynamic display mode, the backlight slider");
     capture(L"power-optimus");
     bottom(false);
     SendMessageW(get(coolerFlagId), BM_SETCHECK, BST_CHECKED, 0);
