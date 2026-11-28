@@ -162,13 +162,13 @@ ControlResult Controller::run(const GsyncKeyApply& c) {
     std::string log = std::string("[G-SYNC key] ") + (c.enabled ? "Turn-on:" : "Turn-off:");
     try {
         gsync_note_.clear();
-        gsync_store(c.enabled, log);
+        display_pending_ |= gsync_store(c.enabled, log);
         if (!c.enabled) store_.set_gsync_key(false);
     } catch (const std::exception& ex) {
         gsync_note_ = ex.what();
         throw;
     }
-    entry_store(log);
+    display_pending_ |= entry_store(log);
     diagnostic_(log);
     return {.text = std::string("G-SYNC key ") + (c.enabled ? "on" : "off") + " from the next Windows restart",
             .applied = true,
@@ -182,7 +182,7 @@ ControlResult Controller::run(const AdvancedOptimusApply& c) {
     store_.set_advanced_optimus(c.enabled);
     optimus_note_.clear();
     std::string log = std::string("[Advanced Optimus] ") + (c.enabled ? "On:" : "Off:");
-    entry_store(log);
+    display_pending_ |= entry_store(log);
     diagnostic_(log);
     return {.text = std::string("Advanced Optimus ") + (c.enabled ? "on" : "off") + " from the next Windows restart",
             .applied = true,

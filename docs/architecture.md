@@ -208,8 +208,9 @@ The profile's `advancedOptimus` only records where they were tested and known pa
   GPU has failed without it, and removed when both are off.
 
 The driver reads all of this only when it starts. A GPU restart while Windows runs has left the screen
-black, so the check boxes only write the registry for the next Windows start, and the resume path
-only rewrites the byte. Startup restarts the GPU through `nv::restart_device` once when it changed the
+black, so the check boxes only write the registry for the next Windows start, after a change that
+wrote something `configure_gpu` refuses the NVIDIA limits' GPU restart until then, and the resume
+path only rewrites the byte. Startup restarts the GPU through `nv::restart_device` once when it changed the
 key, entry or byte, and the delayed GPU check restores what that resets. After a live switch
 the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
 DPMF reads 4 and NVIDIA drives the panel, the Power tab shows a backlight slider that calls the

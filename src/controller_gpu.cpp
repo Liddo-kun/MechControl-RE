@@ -111,6 +111,9 @@ void Controller::configure_gpu(const nv::ProfilePlan& plan) {
     if (!gpu_notice_.empty()) diagnostic_(gpu_notice_);
     auto& g = plan.settings;
     if (thermal_->holds(Gpu) || (!plan.restart && !g.nvvdd_ma && !g.msvdd_ma && !g.board_input_ma)) return;
+    // A GPU restart would load that change early; one left the screen black (re/notes/advanced_optimus.md).
+    if (plan.restart && display_pending_)
+        throw std::runtime_error("Restart Windows first: a G-SYNC key or Advanced Optimus change takes effect then");
     auto& driver = open_nvidia();
     if (thermal_->holds(Gpu)) return;
     if (!plan.restart) {

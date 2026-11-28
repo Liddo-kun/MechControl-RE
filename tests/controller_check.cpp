@@ -1677,6 +1677,8 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.execute(AdvancedOptimusApply{false}).code == 0 && setting("optimus-off", "advancedOptimus") == false &&
               !off.gpu->entry && s.memory_writes.size() == 1 && off.platform->restarts == 0,
           "turning Advanced Optimus off as well removes the display entry and writes no memory");
+    check(c.execute(GpuUnlock{false}).code == 1 && off.gpu->enabled && off.gpu->restarts == 0,
+          "after a check box change the GPU unlock refuses its GPU restart until Windows restarts");
     off.platform->on_nvidia = false;
     check(c.presentation(true, false, 0)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
           "with Intel on the panel there is no backlight slider");
