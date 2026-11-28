@@ -46,9 +46,14 @@ void Controller::optimus_start() {
             auto gpu = p.gpu();
             gpu_device_ = gpu ? gpu->device : 0;
             if (!gpu || ec.read_memory(dpmf_ - 2) != (gpu_device_ & 0xFF) ||
-                ec.read_memory(dpmf_ - 1) != gpu_device_ >> 8)
-                optimus_reason_ = "the GPU's device ID does not precede the BIOS's display-mode byte";
-            else
+                ec.read_memory(dpmf_ - 1) != gpu_device_ >> 8) {
+                // With the bytes, so that a log is enough to see another BIOS's layout.
+                optimus_reason_ =
+                    "the GPU's device ID does not precede the BIOS's display-mode byte; the bytes up to " +
+                    hex_text(dpmf_, 8) + " read";
+                for (auto a = dpmf_ - 4; a <= dpmf_; ++a)
+                    optimus_reason_ += " " + optimus::hex4(ec.read_memory(a)).substr(2);
+            } else
                 mode = ec.read_memory(dpmf_);
         }
     } catch (const std::exception& ex) {

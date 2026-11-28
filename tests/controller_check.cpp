@@ -1719,9 +1719,10 @@ void advanced_optimus(const std::filesystem::path& root) {
     auto device = run("optimus-device", both, [&](State& st) { memory(st, 3, 0x86); });
     check(device.rig->state->memory_writes.empty() && device.platform->stored == expected &&
               status(*device.rig->controller)["available"] == false &&
+              status(*device.rig->controller)["reason"].get<std::string>().ends_with("read 60 00 86 2C 03") &&
               device.rig->controller->execute(AdvancedOptimusApply{true}).code == 1,
-          "without the GPU's device ID before the byte no memory is written; a stored setting keeps the box to turn "
-          "it off");
+          "without the GPU's device ID before the byte no memory is written and the reason shows the bytes; a stored "
+          "setting keeps the box to turn it off");
     // A board without the display switch, the NVIDIA GPU on the panel (a BIOS's dGPU-only mode).
     auto hidden = run(
         "optimus-hidden", Json{{"gsyncKey", true}}, [&](State& st) { memory(st, 3); },
