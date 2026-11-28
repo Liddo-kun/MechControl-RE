@@ -150,7 +150,8 @@ enum Id {
 constexpr int githubIconId = 2, discordIconId = 4;
 constexpr wchar_t githubUrl[] = L"https://github.com/Liddo-kun/MechControl-RE",
                   discordUrl[] = L"https://discord.gg/nEBspQXNR";
-constexpr UINT_PTR updateTimer = 4; // 1 animates the tray icon; GpuKeepAwake has 2 and 3.
+// 1 animates the tray icon; GpuKeepAwake has 2 and 3.
+constexpr UINT_PTR updateTimer = 4, panelTimer = 5;
 #ifdef MECHCONTROL_PAGE_CHECK
 constexpr bool automaticUpdates = false; // The UI checks answer Check now themselves (checkReply_).
 #else
@@ -829,8 +830,10 @@ private:
         delivery_->attach(window_);
         busy(true);
         // Never with the fake hardware of the UI checks. The saved setting arrives with the first presentation.
-        if (workerOptions_.nvidia_hardware)
+        if (workerOptions_.nvidia_hardware) {
             keepAwake_.emplace(window_, [this](const std::string& text) { log_.write(text); });
+            panelMoved();
+        }
         worker_ = std::make_unique<ControlWorker>(delivery_, log_, std::move(workerOptions_));
 #ifdef MECHCONTROL_WITH_CLI
         cli_ = std::make_unique<CliServer>(*worker_, log_);
@@ -1104,7 +1107,7 @@ private:
         s.check(optimusId, optimus, font_);
         if (optimus) {
             note(
-                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, where the BIOS hides this. At every start, and after a sleep that reset it, MechControl sets a BIOS byte in memory and restarts the GPU. Not supported by the laptop maker: switching back to Intel can freeze the picture until Win+Ctrl+Shift+B, and the brightness keys do nothing on the NVIDIA side.",
+                L"Lets NVIDIA Control Panel (Manage Display Mode) move the screen between the Intel and NVIDIA GPUs while Windows runs, where the BIOS hides this. At every start, and after a sleep that reset it, MechControl sets a BIOS byte in memory and restarts the GPU. Not supported by the laptop maker: switching back to Intel blanks the screen for a few seconds while MechControl restores the picture, and the brightness keys do nothing on the NVIDIA side.",
                 muted, ref(2));
             note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
         }
@@ -2411,7 +2414,7 @@ private:
             } else if (
                 !on ||
                 confirm(
-                    L"Turn on Advanced Optimus?\n\nMechControl writes a BIOS byte in memory at every start and after sleep and restarts the GPU (the screen may blink and GPU applications may close). Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel can freeze the picture until Win+Ctrl+Shift+B.",
+                    L"Turn on Advanced Optimus?\n\nMechControl writes a BIOS byte in memory at every start and after sleep and restarts the GPU (the screen may blink and GPU applications may close). Nothing is flashed. When it is off, the BIOS byte resets at the next Windows restart.\n\nThe laptop maker does not support this. Switching back to Intel blanks the screen for a few seconds while MechControl restores the picture.",
                     L"Advanced Optimus"))
                 request(AdvancedOptimusApply{on});
             break;
@@ -3059,6 +3062,49 @@ private:
         GetTextExtentPoint32W(dc, infoText_[i].c_str(), int(infoText_[i].size()), &b);
         return int(std::max(a.cx, b.cx));
     }
+    // Advanced Optimus: when the NVIDIA driver hands the panel back to the integrated GPU, Windows attaches that GPU's
+    // display at once but the picture stays frozen until a full mode set, and a mode set that changes nothing is
+    // skipped (re/advanced-optimus/docs/findings.md, Test 9). So the panel's refresh rate is changed and set back as
+    // tested there: the first step 2 s after the move, outside the display-change broadcast, the second 2 s later.
+    void panelMoved() {
+        auto panel = optimus::panel_adapter();
+        if (!panel) return; // Not shown, for example during a switch: the side it was last on stands.
+        bool fromNvidia = panelNvidia_ && !panel->nvidia();
+        panelNvidia_ = panel->nvidia();
+        auto setting = state_.value("advanced", Json::object()).value("advancedOptimus", Json());
+        if (fromNvidia && setting.is_object() && setting.value("enabled", false))
+            SetTimer(window_, panelTimer, 2000, nullptr);
+    }
+    void refreshPanel() {
+        auto panel = optimus::panel_adapter();
+        auto set = [&](DWORD hz) { // Not saved: Windows keeps its own rate for the next start.
+            DEVMODEW mode{};
+            mode.dmSize = sizeof mode;
+            mode.dmFields = DM_DISPLAYFREQUENCY;
+            mode.dmDisplayFrequency = hz;
+            return ChangeDisplaySettingsExW(panel->display.c_str(), &mode, nullptr, 0, nullptr);
+        };
+        if (!panel || panel->nvidia()) { // Moved back to the NVIDIA GPU, which needs nothing.
+            KillTimer(window_, panelTimer);
+            panelHz_ = 0;
+        } else if (!panelHz_) {
+            auto [hz, other] = optimus::refresh_rates(panel->display);
+            LONG result = other ? set(other) : DISP_CHANGE_BADMODE;
+            log_.write("Panel back on the integrated GPU: refresh rate " + std::to_string(hz) + " -> " +
+                       std::to_string(other) + " Hz (result " + std::to_string(result) + ")" +
+                       (result ? ", picture may stay frozen until Win+Ctrl+Shift+B" : ", back in 2 s"));
+            if (result == DISP_CHANGE_SUCCESSFUL)
+                panelHz_ = hz;
+            else
+                KillTimer(window_, panelTimer);
+        } else {
+            KillTimer(window_, panelTimer);
+            if (LONG result = set(panelHz_))
+                log_.write("Panel refresh rate not set back to " + std::to_string(panelHz_) + " Hz (result " +
+                           std::to_string(result) + ")");
+            panelHz_ = 0;
+        }
+    }
     // The update notice (update.h): with the daily check on, the first check runs a minute after start and the next a
     // day after a check. A failed check is only logged. Check now asks at once, also with the daily check off.
     void scheduleUpdate(UINT ms) {
@@ -3679,13 +3725,17 @@ private:
                 KillTimer(window_, updateTimer);
                 checkUpdates(false);
             }
+            if (wp == panelTimer) refreshPanel();
             if (keepAwake_) keepAwake_->timer(wp);
             return 0;
         case GpuKeepAwake::sleepMessage:
             if (keepAwake_) keepAwake_->goingToSleep();
             return 0;
         case WM_DISPLAYCHANGE:
-            if (keepAwake_) keepAwake_->topology();
+            if (keepAwake_) { // Real hardware only
+                keepAwake_->topology();
+                panelMoved();
+            }
             break;
         case WM_SHOWWINDOW:
             if (worker_) worker_->request(Visibility{wp != 0});
@@ -3913,6 +3963,8 @@ private:
     WorkerOptions workerOptions_;
     std::unique_ptr<ControlWorker> worker_;
     std::optional<GpuKeepAwake> keepAwake_;
+    bool panelNvidia_ = false; // The NVIDIA GPU drove the panel when it was last shown
+    DWORD panelHz_ = 0;        // The rate refreshPanel sets back; 0 before its first step
 #ifdef MECHCONTROL_WITH_CLI
     std::unique_ptr<CliServer> cli_;
 #endif

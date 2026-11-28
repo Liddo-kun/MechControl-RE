@@ -87,9 +87,13 @@ std::unique_ptr<Platform> windows_platform();
 struct PanelAdapter {
     LUID adapter;
     std::wstring instance; // The adapter's PnP device instance
+    std::wstring display;  // The display's GDI name, "\\.\DISPLAY1"
     bool nvidia() const { return _wcsnicmp(instance.c_str(), L"PCI\\VEN_10DE&", 13) == 0; }
 };
 std::optional<PanelAdapter> panel_adapter();
+// A display's refresh rate and the lowest other rate it offers in its current resolution and colour depth; the
+// second is 0 when there is none.
+std::pair<DWORD, DWORD> refresh_rates(const std::wstring& display);
 // Why the G-SYNC key cannot be offered: no NVIDIA GPU, unreadable IDs or a panel without adaptive sync. Empty when it
 // can. Reads only, and needs neither the display switch nor the Uniwill driver.
 std::string gsync_reason(Platform&);

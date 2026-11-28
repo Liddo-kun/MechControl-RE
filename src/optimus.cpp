@@ -506,16 +506,34 @@ std::optional<PanelAdapter> panel_adapter() {
         name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
         name.header.size = sizeof name;
         name.header.adapterId = p.targetInfo.adapterId;
+        DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+        source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        source.header.size = sizeof source;
+        source.header.adapterId = p.sourceInfo.adapterId;
+        source.header.id = p.sourceInfo.id;
         wchar_t instance[MAX_DEVICE_ID_LEN]{};
         ULONG size = sizeof instance;
         DEVPROPTYPE type = 0;
         if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+            DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
             CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
                                               reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
             return {};
-        return PanelAdapter{p.targetInfo.adapterId, instance};
+        return PanelAdapter{p.targetInfo.adapterId, instance, source.viewGdiDeviceName};
     }
     return {};
+}
+std::pair<DWORD, DWORD> refresh_rates(const std::wstring& display) {
+    DEVMODEW now{}, m{};
+    now.dmSize = m.dmSize = sizeof m;
+    if (!EnumDisplaySettingsW(display.c_str(), ENUM_CURRENT_SETTINGS, &now)) return {};
+    DWORD other = 0;
+    for (DWORD i = 0; EnumDisplaySettingsW(display.c_str(), i, &m); ++i) // Rates 0 and 1 mean the hardware default
+        if (m.dmPelsWidth == now.dmPelsWidth && m.dmPelsHeight == now.dmPelsHeight &&
+            m.dmBitsPerPel == now.dmBitsPerPel && m.dmDisplayFrequency > 1 &&
+            m.dmDisplayFrequency != now.dmDisplayFrequency && (!other || m.dmDisplayFrequency < other))
+            other = m.dmDisplayFrequency;
+    return {now.dmDisplayFrequency, other};
 }
 std::string gsync_reason(Platform& p) {
     if (!p.gpu()) return "no NVIDIA GPU found";

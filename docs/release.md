@@ -130,8 +130,9 @@ NVIDIA Control Panel's **Manage Display Mode** moves the laptop screen between t
 NVIDIA GPUs while Windows runs. It appears only when the BIOS is in its hybrid display mode
 (MSHybrid) and its ACPI tables have everything it needs. At every start, and after a sleep that
 reset it, MechControl sets the BIOS's display-mode byte in memory and restarts the GPU. Turning it
-off stops that; the byte resets at the next Windows restart. Known problem: switching back to Intel
-can freeze the picture until **Win+Ctrl+Shift+B**. On the NVIDIA side the brightness keys do
+off stops that; the byte resets at the next Windows restart. When the screen moves back to Intel,
+MechControl changes its refresh rate and back to restore the picture, which would otherwise stay
+frozen; the screen is black for a few seconds. On the NVIDIA side the brightness keys do
 nothing; **Screen backlight (NVIDIA side)** appears there and sets the backlight through the BIOS's
 EC method instead.
 
