@@ -81,7 +81,6 @@ void from_json(const Json& j, EcBypass& v) {
 }
 void from_json(const Json& j, AdvancedOptimus& v) {
     object(j);
-    F("tested", tested);
     std::map<std::string, std::string> words;
     field(j, "panelFirmware", words);
     auto hex4 = [](std::string_view s) {

@@ -329,7 +329,8 @@ Json Controller::advanced_status() const {
               {"status", bypass_status_}}},
             {"coolerFlag", {{"available", session_.hardware.liquid_cooling()}, {"connected", cooler_flag_}}},
             {"gsyncKey", optimus_status(store_.settings().gsync_key, gsync_reason_, gsync_note_)},
-            {"advancedOptimus", optimus_status(store_.settings().advanced_optimus, optimus_reason_, optimus_note_)}};
+            {"advancedOptimus",
+             optimus_status(store_.settings().advanced_optimus, optimus_reason_, optimus_note_, optimus_dgpu_)}};
 }
 Json Controller::status() {
     Json value = {

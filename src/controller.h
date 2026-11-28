@@ -414,7 +414,8 @@ private:
     bool entry_store(std::string& log);
     bool optimus_byte(std::string& log);
     void optimus_restart(const std::string& log);
-    config::Json optimus_status(bool wanted, const std::string& reason, const std::string& note) const;
+    config::Json optimus_status(bool wanted, const std::string& reason, const std::string& note,
+                                bool fixable = false) const;
     bool backlight_live();
     config::Json backlight_status();
     nv::Api& vf_api();
@@ -462,6 +463,7 @@ private:
     // outcome that needs a word.
     std::string gsync_reason_ = "no NVIDIA GPU found", gsync_note_, gsync_payload_;
     std::string optimus_reason_ = "no NVIDIA GPU found", optimus_note_;
+    bool optimus_dgpu_ = false;    // The BIOS's dGPU-only mode, where it does not load the display switch table
     uint32_t dpmf_ = 0;            // The display-mode byte's address where Advanced Optimus is offered.
     ULONGLONG optimus_at_ = 0;     // The display-mode check after a resume.
     bool display_pending_ = false; // A check box changed the key or entry; no live GPU restart until Windows restarts.

@@ -1098,7 +1098,7 @@ private:
         s.check(gsyncId, gsync, font_);
         if (gsync) {
             note(
-                L"Unlocks the NVCPL G-SYNC option for displays that support adaptive sync by generating this laptop's encrypted NVIDIA certification key, loading it into the driver with a certified-display entry, and restoring both after a driver update.",
+                L"Loads this laptop's encrypted NVIDIA certification key and certified-display entry into the driver, and keeps them there.",
                 muted, ref(2));
             note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
         }
@@ -2768,8 +2768,7 @@ private:
             if (offset.value("available", false))
                 value(voltageOffsetId, offset.value("millivolts", 0), 0, offset.value("max", 0));
             voltageText_ = w(offset.value("note", std::string{}));
-            // The G-SYNC key and Advanced Optimus: the box, and why it is unavailable, the last outcome or that the
-            // model is untested.
+            // The G-SYNC key and Advanced Optimus: the box, and why it is unavailable or the last failure.
             auto display = [&](const char* name, int id, std::wstring& text, bool& error) {
                 auto f = advanced.value(name, Json());
                 if (!f.is_object()) return;
@@ -2780,8 +2779,7 @@ private:
                 error = !available || !note.empty();
                 text = !available      ? L"Unavailable: " + w(f.value("reason", std::string{})) + L"."
                        : !note.empty() ? note + (note.ends_with(L".") ? L"" : L".")
-                       : f.value("tested", std::string{}).empty() ? L"Not tested on this model."
-                                                                  : std::wstring();
+                                       : std::wstring();
             };
             display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
             display("advancedOptimus", optimusId, optimusText_, optimusError_);
@@ -3921,7 +3919,7 @@ private:
     std::map<int, int> detectedMa_;
     std::wstring cpuNote_, cpuPreset_, powerHint_, liveReason_, powerKey_, dlppcTip_, bypassText_, voltageText_;
     bool bypassError_ = false; // The bypass status reports a failure to clear.
-    // The G-SYNC key and Advanced Optimus: why each is unavailable, its last outcome or that the model is untested.
+    // The G-SYNC key and Advanced Optimus: why each is unavailable or its last failure.
     std::wstring gsyncText_, optimusText_;
     bool gsyncError_ = false, optimusError_ = false, backlightShown_ = false;
     bool advanced_ = false;

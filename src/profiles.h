@@ -43,7 +43,6 @@ struct EcBypass {
 // The G-SYNC key and Advanced Optimus (optimus.h) are offered wherever the live checks pass; this only records model
 // knowledge for both.
 struct AdvancedOptimus {
-    std::string tested; // Where and how it was tested on this model; empty when untested.
     // Panel firmware revisions known for the G-SYNC key, by EDID manufacturer and product words ("E509:0D5A").
     std::map<std::string, uint16_t> panel_firmware;
 };

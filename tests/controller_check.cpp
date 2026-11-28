@@ -1648,8 +1648,7 @@ void advanced_optimus(const std::filesystem::path& root) {
     auto& s = *off.rig->state;
     check(status(c)["available"] == true && status(c)["enabled"] == false &&
               status(c, "gsyncKey")["available"] == true && status(c, "gsyncKey")["enabled"] == false &&
-              s.memory_writes.empty() && off.platform->key_writes == 0 && off.platform->restarts == 0 &&
-              status(c)["tested"].get<std::string>().starts_with("X6AR55xY"),
+              s.memory_writes.empty() && off.platform->key_writes == 0 && off.platform->restarts == 0,
           "qualifying tables and panel offer both settings, off by default, and startup writes nothing");
     check(
         c.execute(GsyncKeyApply{true}).code == 0 && off.platform->stored == expected && off.gpu->entry &&
@@ -1727,12 +1726,14 @@ void advanced_optimus(const std::filesystem::path& root) {
             p.acpi = optimus_fixture::tables(false);
             p.on_nvidia = true;
         });
-    check(status(*hidden.rig->controller).is_null() &&
+    check(status(*hidden.rig->controller)["available"] == false &&
+              status(*hidden.rig->controller)["reason"].get<std::string>().find("MSHybrid") != std::string::npos &&
               hidden.rig->controller->execute(AdvancedOptimusApply{true}).code == 1 &&
               hidden.rig->state->memory_writes.empty() && hidden.platform->stored == expected &&
               hidden.platform->restarts == 1 &&
               status(*hidden.rig->controller, "gsyncKey")["note"].get<std::string>().empty(),
-          "without the switch table Advanced Optimus is hidden and refused, and the key is written with a GPU restart");
+          "in dGPU-only mode Advanced Optimus asks for MSHybrid and is refused, and the key is written with a GPU "
+          "restart");
     auto fixed = run(
         "optimus-fixed", nullptr, [&](State& st) { memory(st, 3); },
         [](optimus_fixture::Platform& p, GpuFixture&) { p.screen_edid = optimus_fixture::edid(false); });

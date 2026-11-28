@@ -152,16 +152,14 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
           "an offered voltage offset shows the BIOS's request and range");
     capture(L"power-voltage");
     // A panel with adaptive sync on a board without the display switch: the G-SYNC box alone.
-    offered["gsyncKey"] = {{"available", true}, {"reason", ""}, {"enabled", false}, {"tested", ""}, {"note", ""}};
+    offered["gsyncKey"] = {{"available", true}, {"reason", ""}, {"enabled", false}, {"note", ""}};
     presentation(Json{{"advanced", offered}}, false);
     check(IsWindowVisible(get(gsyncId)) && !checked(gsyncId) && !IsWindowVisible(get(optimusId)) &&
               !IsWindowVisible(get(backlightId)),
           "the G-SYNC key shows without Advanced Optimus");
     // Both as the controller presents them on a qualifying BIOS, with the NVIDIA GPU on the panel.
     offered["gsyncKey"]["enabled"] = true;
-    offered["gsyncKey"]["tested"] = "X6AR55xY";
-    offered["advancedOptimus"] = {
-        {"available", true}, {"reason", ""}, {"enabled", true}, {"tested", "X6AR55xY"}, {"note", ""}};
+    offered["advancedOptimus"] = {{"available", true}, {"reason", ""}, {"enabled", true}, {"note", ""}};
     presentation(Json{{"advanced", offered}, {"backlight", {{"percent", 60}}}}, false);
     RECT g{}, o{};
     GetWindowRect(get(gsyncId), &g);

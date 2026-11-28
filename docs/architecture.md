@@ -194,7 +194,7 @@ only, the path reported safe, and the NVIDIA reads elsewhere skip a GPU outside 
 event log API are delay-loaded.
 `optimus.*` and `controller_optimus.cpp` are two independent opt-in settings for boards whose BIOS
 lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVIDIA GPU is present.
-The profile's `advancedOptimus` only records where they were tested and known panel firmware words.
+The profile's `advancedOptimus` only records known panel firmware words.
 - The G-SYNC key (`gsyncKey`) needs readable host bridge, GPU and panel IDs and a panel EDID that
   declares adaptive sync, not the display switch. It writes `RMemNBSItable` in the NVIDIA driver key
   (off deletes it). It removes the driver's "G-SYNC test mode" text only with `nv::display_entry`, one
@@ -203,7 +203,8 @@ The profile's `advancedOptimus` only records where they were tested and known pa
 - Advanced Optimus (`advancedOptimus`) parses the DSDT and SSDTs under `HKLM\HARDWARE\ACPI` and needs
   the switch's SSDT, the Uniwill driver's memory methods, a DPMF byte in system memory and VEND 10DE
   before it. It sets DPMF 3 -> 4 (`WriteGuard::display_mode`, read back) at startup and after a
-  resume that reset it.
+  resume that reset it. Without the switch's SSDT and with the NVIDIA GPU on the panel (a BIOS's
+  dGPU-only mode) the box stays, unavailable, and asks for MSHybrid.
 - The display entry is staged while either setting is on, because the driver's switch to the NVIDIA
   GPU has failed without it, and removed when both are off.
 

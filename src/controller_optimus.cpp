@@ -37,6 +37,9 @@ void Controller::optimus_start() {
     try {
         tables = optimus::inspect(p.tables());
         optimus_reason_ = tables.reason;
+        // No switch table with the NVIDIA GPU on the panel is the BIOS's dGPU-only mode: the box stays, to say so.
+        optimus_dgpu_ = tables.switching.empty() && tables.memory_calls && p.panel_on_nvidia() == true;
+        if (optimus_dgpu_) optimus_reason_ = "the BIOS display mode must be MSHybrid, not dGPU Only";
         if (optimus_reason_.empty()) {
             auto& ec = session_.transport();
             dpmf_ = *tables.dpmf;
@@ -188,16 +191,11 @@ ControlResult Controller::run(const AdvancedOptimusApply& c) {
             .applied = true,
             .saved = true};
 }
-// Owned state only. Each is shown where its check passed, and where it no longer does while its setting is on, so
-// that it can still be turned off.
-Json Controller::optimus_status(bool wanted, const std::string& reason, const std::string& note) const {
-    if (!reason.empty() && !wanted) return nullptr;
-    const auto& known = session_.profile.advanced_optimus;
-    return {{"available", reason.empty()},
-            {"reason", reason},
-            {"enabled", wanted},
-            {"tested", known ? known->tested : std::string()},
-            {"note", note}};
+// Owned state only. Each is shown where its check passed, where it no longer does while its setting is on, so that it
+// can still be turned off, and where the reason is one the user can fix.
+Json Controller::optimus_status(bool wanted, const std::string& reason, const std::string& note, bool fixable) const {
+    if (!reason.empty() && !wanted && !fixable) return nullptr;
+    return {{"available", reason.empty()}, {"reason", reason}, {"enabled", wanted}, {"note", note}};
 }
 // The backlight slider exists only while the NVIDIA GPU drives the panel in the Dynamic display mode (DPMF 4, set by
 // this app or anything else): the BIOS method then reports the EC as the backlight's source. Elsewhere the GPU's own
