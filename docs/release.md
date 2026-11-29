@@ -125,8 +125,9 @@ NVIDIA Control Panel's **Manage Display Mode** can move the screen between the I
 without a restart. The BIOS resets it at every start, so MechControl sets it again and restarts the
 GPU, pausing NVIDIA's display service for about 10 seconds, so NVIDIA Control Panel may not open right
 after sign-in. The screen goes black briefly when it changes GPU. Apps that hook into the display or
-other programs, such as Apollo, Sunshine or ransomware shields, can make the switch fail. With it on, Windows' brightness
-control and the brightness keys do nothing; **Screen backlight** sets the backlight instead.
+other programs, such as Apollo, Sunshine or ransomware shields, can make the switch fail. With it on,
+MechControl makes NVIDIA's driver set the screen brightness, so the brightness keys work on both GPUs, in
+SDR and in HDR. Windows shows no brightness slider while the NVIDIA GPU has the screen.
 
 ## V/F curve
 

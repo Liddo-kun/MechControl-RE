@@ -114,7 +114,6 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
             j["acAutoBoot"] = nullptr;
         }
     if (gpu_live && page == 0) j["gpuLive"] = gpu_telemetry();
-    if (read && page == 7) j["backlight"] = backlight_status(); // The Display page
     if (page == 6 && visible_ && (read || GetTickCount64() >= budget_at_)) {
         budget_at_ = GetTickCount64() + 5000;
         j["gpuBudget"] = gpu_budget();

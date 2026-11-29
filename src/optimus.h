@@ -89,9 +89,14 @@ public:
     virtual std::optional<bool> stop_display_service() = 0;
     virtual void start_display_service() = 0;
     // The BIOS's EC backlight method (WMI class NvWmiBrightness, ACPI AWMI.WMAA in the switching table). Level is
-    // the EC's BLLV times 4, 0-800. Source 2 hands the backlight to the EC (BLSC).
+    // the EC's BLLV times 4, 0-800. Source 0 hands the backlight from the EC (BLSC) back to the GPU.
     virtual std::optional<int> brightness() = 0; // Empty when the method is not there
-    virtual void set_brightness(int level) = 0;
+    virtual void backlight_to_gpu() = 0;         // Source 0
+    // Where NVIDIA's display service sends Windows' brightness in the Dynamic display mode. It asks the BIOS's
+    // method, which answers 2, the EC; the DWORD brSource in the service's display-switch key overrides the answer,
+    // and with 3 it sets the brightness through the NVIDIA driver. On writes 3, off deletes the value; true when
+    // that changed it. The service reads it only when it starts.
+    virtual bool driver_brightness(bool on) = 0;
 };
 std::unique_ptr<Platform> windows_platform();
 // The adapter of the active display that shows the internal panel; empty when none does. Reads Windows' display

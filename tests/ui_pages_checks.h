@@ -165,20 +165,18 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     // A panel with adaptive sync on a board without the display switch: the G-SYNC box alone.
     offered["gsyncKey"] = {{"available", true}, {"reason", ""}, {"enabled", false}, {"note", ""}};
     presentation(Json{{"advanced", offered}}, false);
-    check(IsWindowVisible(get(gsyncId)) && !checked(gsyncId) && !IsWindowVisible(get(optimusId)) &&
-              !IsWindowVisible(get(backlightId)),
+    check(IsWindowVisible(get(gsyncId)) && !checked(gsyncId) && !IsWindowVisible(get(optimusId)),
           "the G-SYNC key shows without Advanced Optimus");
     // Both as the controller presents them on a qualifying BIOS, with the NVIDIA GPU on the panel.
     offered["gsyncKey"]["enabled"] = true;
     offered["advancedOptimus"] = {{"available", true}, {"reason", ""}, {"enabled", true}, {"note", ""}};
-    presentation(Json{{"advanced", offered}, {"backlight", {{"percent", 60}}}}, false);
+    presentation(Json{{"advanced", offered}}, false);
     RECT g{}, o{};
     GetWindowRect(get(gsyncId), &g);
     GetWindowRect(get(optimusId), &o);
     check(IsWindowVisible(get(gsyncId)) && checked(gsyncId) && IsWindowVisible(get(optimusId)) && checked(optimusId) &&
-              g.top < o.top && IsWindowVisible(get(backlightId)) && number(backlightId) == 60 &&
-              text(get(backlightId + 1000)) == L"60 %",
-          "G-SYNC shows above Advanced Optimus and, in the Dynamic display mode, the backlight slider");
+              g.top < o.top,
+          "G-SYNC shows above Advanced Optimus");
     capture(L"display");
     page(0);
     bottom(false);

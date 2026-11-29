@@ -123,7 +123,6 @@ enum Id {
     dimmingId = 700,
     gsyncId,
     optimusId,
-    backlightId,
     devicesId = 800,
     scanId,
     connectId,
@@ -815,7 +814,6 @@ private:
         check(displayPage, dimmingId, L"Enable Local Dimming");
         check(displayPage, gsyncId, L"Unlock G-SYNC on the laptop screen");
         check(displayPage, optimusId, L"Unlock Advanced Optimus");
-        slider(displayPage, backlightId, L"Screen backlight", 10, 100, 100);
         combo(5, devicesId, {});
         button(5, scanId, L"Scan");
         button(5, connectId, L"Connect");
@@ -1383,12 +1381,12 @@ private:
         if (s.place) swatches_ = swatches;
     }
     // Local Dimming except on an OLED panel, then the G-SYNC key and Advanced Optimus, each only where its check passed
-    // or while its setting is on, so that it can be turned off. The backlight slider shows in the Dynamic display mode.
+    // or while its setting is on, so that it can be turned off.
     void layoutDisplay(Sections& s) {
         int noteLeft = s.left + ref(3) + s.pad,
             wrap = std::max(ref(60), std::min(ref(600) - 2 * s.pad, s.end - noteLeft - s.pad));
-        auto note = [&](const std::wstring& t, COLORREF color, HFONT font = nullptr) {
-            if (!t.empty()) s.y = s.paragraph(t, noteLeft, s.y + ref(2), noteLeft + wrap, color, font ? font : font_);
+        auto note = [&](const std::wstring& t, COLORREF color) {
+            if (!t.empty()) s.y = s.paragraph(t, noteLeft, s.y + ref(2), noteLeft + wrap, color, font_);
         };
         auto muted = palette().muted;
         if (dimmingOffered_) s.open(L"Local Dimming (Mini-LED)");
@@ -1419,15 +1417,14 @@ private:
                 L"screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that "
                 L"keep the switching stable.",
                 muted);
-            note(L"With this on, use the slider below for screen brightness; Windows' own control stops working.",
-                 muted, bold_);
+            note(L"While the NVIDIA GPU has the screen, Windows shows no brightness slider; use the brightness keys.",
+                 muted);
             note(L"Apps like Apollo, Sunshine and ransomware shields can make switching fail. Disable them before "
                  L"reporting issues.",
                  palette().error);
             note(optimusText_, optimusError_ ? palette().error : muted);
+            s.close();
         }
-        s.slide(backlightId, s.columns({backlightId}, L"100 %"), optimus && backlightShown_);
-        if (optimus) s.close();
     }
     // The connection, Radiator Fan, Pump and LED sections, as in the reference LiquidCoolerTab. The LED section fits
     // its contents.
@@ -2092,7 +2089,7 @@ private:
     // Power, voltage offset, GPU temperature target, fan switch, failsafe trigger, lighting brightness and cooler
     // duty values are slider positions; the other sliders have an edit box.
     static bool positional(int id) {
-        return (id >= pl1Id && id <= inputId) || id == voltageOffsetId || id == gpuTargetId || id == backlightId ||
+        return (id >= pl1Id && id <= inputId) || id == voltageOffsetId || id == gpuTargetId ||
                id == switchMsId || id == thresholdId || id == coolerFanId || id == coolerPumpId ||
                (id >= zoneBaseId && id < zoneBaseId + 48 && (id - zoneBaseId) % 16 == 4);
     }
@@ -2156,7 +2153,7 @@ private:
         if (id >= pl1Id && id <= dbId) return std::to_wstring(v) + L" W";
         if (id == switchMsId) return std::to_wstring(v * 100) + L" ms";
         if (id == voltageOffsetId) return std::to_wstring(-v) + L" mV"; // The position is millivolts below stock.
-        if ((id >= zoneBaseId && id < zoneBaseId + 48) || id == coolerFanId || id == coolerPumpId || id == backlightId)
+        if ((id >= zoneBaseId && id < zoneBaseId + 48) || id == coolerFanId || id == coolerPumpId)
             return std::to_wstring(v) + L" %";
         return std::to_wstring(v);
     }
@@ -3260,7 +3257,7 @@ private:
                decimal(v.value("targetMv", 0) / 1000.0 / v.value("cells", 1), 2) + L" V per cell.";
     }
     // The Display page: Local Dimming, the G-SYNC key and Advanced Optimus (the box, and why it is unavailable or the
-    // last failure) and the EC backlight in the Dynamic display mode. Texts and sections that change relay it out.
+    // last failure). Texts and sections that change relay it out.
     void bindDisplay() {
         const auto& p = peripheralState_;
         enable(dimmingId, p.value("dimmingAvailable", false));
@@ -3283,10 +3280,6 @@ private:
         };
         display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
         display("advancedOptimus", optimusId, optimusText_, optimusError_);
-        auto light = state_.value("backlight", Json());
-        backlightShown_ = light.is_object() && light.contains("percent");
-        if (backlightShown_) value(backlightId, std::clamp(light["percent"].get<int>(), 10, 100), 10, 100);
-        key += backlightShown_ ? L"+" : L"-";
         if (key != displayKey_) {
             displayKey_ = std::move(key);
             layoutPage(pages_[displayPage]);
@@ -3860,13 +3853,7 @@ private:
         case WM_HSCROLL:
             if (!updating_ && lp) {
                 int id = GetDlgCtrlID(reinterpret_cast<HWND>(lp));
-                if (id == backlightId) { // Applies when the thumb is let go, like Windows' own slider.
-                    int percent = int(SendMessageW(reinterpret_cast<HWND>(lp), TBM_GETPOS, 0, 0));
-                    updating_ = true;
-                    set(id + 1000, display(id, percent));
-                    updating_ = false;
-                    if (LOWORD(wp) == TB_ENDTRACK) request(BacklightApply{percent});
-                } else if (id >= 200 && id < 1000) {
+                if (id >= 200 && id < 1000) {
                     updating_ = true;
                     set(id + 1000, display(id, int(SendMessageW(reinterpret_cast<HWND>(lp), TBM_GETPOS, 0, 0))));
                     updating_ = false;
@@ -3971,7 +3958,7 @@ private:
     bool bypassError_ = false; // The bypass status reports a failure to clear.
     // The G-SYNC key and Advanced Optimus: why each is unavailable or its last failure.
     std::wstring gsyncText_, optimusText_, displayKey_;
-    bool gsyncError_ = false, optimusError_ = false, backlightShown_ = false;
+    bool gsyncError_ = false, optimusError_ = false;
     bool advanced_ = false;
     std::map<int, Support> support_;
     std::set<int> primary_;

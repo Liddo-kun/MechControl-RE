@@ -450,18 +450,39 @@ public:
             throw std::runtime_error("Backlight WMI: " + winrt::to_string(e.message()));
         }
     }
-    void set_brightness(int level) override {
+    bool driver_brightness(bool on) override {
+        const wchar_t* path = L"SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Global\\NvHybrid\\Persistence\\ACE";
+        const DWORD access = KEY_QUERY_VALUE | KEY_SET_VALUE;
+        HKEY key = nullptr;
+        // The service makes the key at its first start in the Dynamic mode, which may be the one that follows.
+        auto status = on ? RegCreateKeyExW(HKEY_LOCAL_MACHINE, path, 0, nullptr, 0, access, nullptr, &key, nullptr)
+                         : RegOpenKeyExW(HKEY_LOCAL_MACHINE, path, 0, access, &key);
+        if (!on && status == ERROR_FILE_NOT_FOUND) return false;
+        bool changed = false;
+        if (status == ERROR_SUCCESS) {
+            DWORD value = 0, size = sizeof value, type = 0;
+            status = RegQueryValueExW(key, L"brSource", nullptr, &type, reinterpret_cast<BYTE*>(&value), &size);
+            bool present = status != ERROR_FILE_NOT_FOUND;
+            changed = on ? status != ERROR_SUCCESS || type != REG_DWORD || value != 3 : present;
+            value = 3;
+            status = !changed ? ERROR_SUCCESS
+                     : on     ? RegSetValueExW(key, L"brSource", 0, REG_DWORD, reinterpret_cast<BYTE*>(&value), 4)
+                              : RegDeleteValueW(key, L"brSource");
+            RegCloseKey(key);
+        }
+        if (status != ERROR_SUCCESS)
+            throw std::runtime_error("NVIDIA's brightness source (brSource) not " +
+                                     std::string(on ? "written" : "removed") + " (error " + std::to_string(status) +
+                                     ")");
+        return changed;
+    }
+    void backlight_to_gpu() override {
         try {
             Com com;
             auto [service, path] = brightness_object();
             if (!service) throw std::runtime_error("The BIOS has no EC backlight method (NvWmiBrightness)");
-            // The level first: the EC uses it as soon as it owns the backlight.
-            if (run(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 1, L"Level", uint32_t(level)))
-                throw std::runtime_error("The BIOS refused the backlight level");
-            if (run(service.Get(), path, L"NvGetSetBrightnessSource", L"inArg0", 1, L"inArg1", 2))
-                throw std::runtime_error("The BIOS refused to hand the backlight to the EC");
-            auto now = run(service.Get(), path, L"NvGetSetBrightnessLevel", L"inArg", 0, L"Level", 0);
-            if (now != uint32_t(level / 4 * 4)) throw std::runtime_error("Backlight level readback mismatch");
+            if (run(service.Get(), path, L"NvGetSetBrightnessSource", L"inArg0", 1, L"inArg1", 0))
+                throw std::runtime_error("The BIOS refused to hand the backlight back to the GPU");
         } catch (const winrt::hresult_error& e) {
             throw std::runtime_error("Backlight WMI: " + winrt::to_string(e.message()));
         }

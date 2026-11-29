@@ -54,6 +54,9 @@ public:
     // optimus.h), only where the NVIDIA GPU's PCI device ID sits in the two bytes before it. Read back. Returns false,
     // writing nothing, when the byte already reads 4; throws on any other value.
     bool display_mode(uint32_t dpmf, uint16_t device);
+    // Clears the EC's backlight source bit (ec_backlight) and reads it back: through bios, the BIOS's own method,
+    // where given, else by writing that bit alone. Returns false, writing nothing, when the bit is already clear.
+    bool backlight_to_gpu(const std::function<void()>& bios);
     std::function<bool()> recover;
 
 private:
@@ -94,6 +97,13 @@ std::vector<EcWrite> charge_hold_writes(int minutes); // 0 ends the hold.
 namespace ac_auto_boot {
 inline constexpr int address = 0x726;
 inline constexpr uint8_t bit = 8;
+}
+// The EC's backlight source, BLSC in the DSDT (re/notes/advanced_optimus.md): set, the EC drives the backlight from
+// its own level instead of the GPU that has the panel. Only the display switch's ACPI table sets and clears it, and
+// every board read that never used the switch has it clear. The app only clears it. The rest of the byte is the EC's.
+namespace ec_backlight {
+inline constexpr int address = 0x456;
+inline constexpr uint8_t bit = 0x20;
 }
 // The single-zone RGB keyboard the EC drives (re/register_reference.md 6.1). Where there is a logo instead, these
 // same addresses are the profile's logo registers.

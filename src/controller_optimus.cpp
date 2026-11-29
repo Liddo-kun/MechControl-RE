@@ -4,7 +4,7 @@
 // The G-SYNC key and Advanced Optimus on boards whose BIOS lacks them (optimus.h): two independent opt-in settings.
 // The key needs only an NVIDIA GPU and an adaptive-sync panel; Advanced Optimus needs the display switch's tables and
 // sets the display-mode byte. Both take effect when the NVIDIA driver starts, so a change waits for the next Windows
-// start: a live GPU restart has left the screen black. Also the EC backlight for the NVIDIA side of the switch.
+// start: a live GPU restart has left the screen black. Also where the screen brightness comes from (backlight_start).
 namespace mech {
 using namespace config;
 void Controller::optimus_start() {
@@ -78,6 +78,7 @@ void Controller::optimus_start() {
             optimus_note_ = ex.what();
             diagnostic_(std::string("[Advanced Optimus] At startup: ") + ex.what());
         }
+    bool source = backlight_start(!tables.switching.empty()); // After the byte: the brightness source follows it
     if (changed) try {
             optimus_restart(log);
         } catch (const std::exception& ex) {
@@ -87,6 +88,44 @@ void Controller::optimus_start() {
         }
     else if (log.size() > 21)
         diagnostic_(log);
+    // A new brightness source without a GPU restart (the app started again in a Windows session that already had the
+    // Dynamic mode): the service is restarted alone.
+    if (source && !display_service_at_ && p.stop_display_service()) {
+        display_service_at_ = GetTickCount64() + 1000;
+        diagnostic_("[Display] NVIDIA display service stopped, to start again with the new brightness source");
+    }
+}
+// Screen brightness in the Dynamic display mode (X6AR55xY, 2026-11-29, re/notes/advanced_optimus.md). NVIDIA's display
+// service sends Windows' brightness where the BIOS says, and these BIOSes say the EC, whose backlight the panel
+// ignores in HDR. Told to use the driver instead (Platform::driver_brightness), the NVIDIA driver sets it: over the
+// GPU's backlight line in SDR and in the picture in HDR, so the brightness keys work on both GPUs in both.
+// That, like every other mode, needs the EC's backlight source bit (ec_backlight) clear, and nothing else clears it:
+// the driver's switch leaves it alone and the EC keeps it through restarts and power-offs. It is cleared through the
+// switch table's method where the BIOS loaded it, else (dGPU-only mode) by writing the bit.
+// True when NVIDIA's service has to start again to read the new source.
+bool Controller::backlight_start(bool switching) {
+    auto& p = *optimus_platform_;
+    bool restart = false;
+    try {
+        bool dynamic = optimus_reason_.empty() && session_.transport().read_memory(dpmf_) == optimus::dynamic;
+        // Before the bit: if this fails, a backlight the EC drives stays as it is.
+        if (p.driver_brightness(dynamic)) {
+            restart = dynamic;
+            diagnostic_(dynamic ? "[Backlight] Dynamic display mode: NVIDIA's display service told to set the "
+                                  "brightness through the driver (brSource 3)"
+                                : "[Backlight] Dynamic display mode off: NVIDIA's brightness source override removed");
+        }
+        if (!optimus_dgpu_ && !switching) return restart;
+        std::function<void()> bios;
+        if (!optimus_dgpu_) bios = [&] { p.backlight_to_gpu(); };
+        if (session_.guard->backlight_to_gpu(bios))
+            diagnostic_(std::string("[Backlight] The EC drove the backlight (0x456 bit 5); ") +
+                        (optimus_dgpu_ ? "bit cleared" : "handed to the GPU through the BIOS's method") +
+                        ", so Windows' brightness control works");
+    } catch (const std::exception& ex) {
+        diagnostic_(std::string("[Backlight] Brightness source not checked or not changed: ") + ex.what());
+    }
+    return restart;
 }
 // The panel firmware word the driver compares with the panel, and shows an "uncertified display" text with NVIDIA's
 // G-SYNC indicator when they differ: the one read from the panel, else the model profile's, else none ("XXXX").
@@ -249,30 +288,5 @@ ControlResult Controller::run(const PanelOnNvidia&) {
 Json Controller::optimus_status(bool wanted, const std::string& reason, const std::string& note, bool fixable) const {
     if (!reason.empty() && !wanted && !fixable) return nullptr;
     return {{"available", reason.empty()}, {"reason", reason}, {"enabled", wanted}, {"note", note}};
-}
-// The backlight slider exists only in the Dynamic display mode (DPMF 4, set by this app or anything else): the BIOS
-// method then reports the EC as the backlight's source and Windows' brightness control does nothing, whichever GPU
-// drives the panel. Elsewhere Windows' control works.
-bool Controller::backlight_live() {
-    return optimus_reason_.empty() && session_.transport().read_memory(dpmf_) == optimus::dynamic;
-}
-Json Controller::backlight_status() {
-    try {
-        if (!backlight_live()) return nullptr;
-        auto level = optimus_platform_->brightness();
-        return level ? Json{{"percent", (*level + 4) / 8}} : Json(nullptr);
-    } catch (const std::exception& ex) {
-        return {{"error", ex.what()}};
-    }
-}
-ControlResult Controller::run(const BacklightApply& c) {
-    // Not lower: a dark screen would hide the slider that brings it back.
-    if (c.percent < 10 || c.percent > 100) throw std::out_of_range("Backlight must be 10-100%");
-    if (!backlight_live())
-        throw std::runtime_error("The Dynamic display mode is not on; use Windows' brightness control");
-    writes_started_ = true;
-    optimus_platform_->set_brightness(c.percent * 8);
-    diagnostic_("[Backlight] " + std::to_string(c.percent) + "% through the BIOS's EC method");
-    return {.text = "Backlight " + std::to_string(c.percent) + "%", .applied = true};
 }
 }

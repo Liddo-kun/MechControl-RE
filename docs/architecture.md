@@ -220,9 +220,17 @@ key, entry or byte, and the delayed GPU check restores what that resets. NVIDIA'
 that restart and started again from `tick` 10 s later: running through the restart, it has broken the
 switch that follows. After a live switch
 the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
-DPMF reads 4, Windows' brightness control does nothing on either GPU, and the Display tab shows a
-backlight slider that calls the BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC,
-`BLSC`).
+DPMF reads 4, NVIDIA's display service sends Windows' brightness where the BIOS's `NvWmiBrightness`
+method says, and these BIOSes say the EC, whose backlight the panel ignores in HDR. So
+`backlight_start`, at startup after the byte, writes the service's override `brSource` = 3 (deleted
+again in any other mode): the NVIDIA driver then sets the brightness itself, over the GPU's backlight
+line in SDR and in the picture in HDR, and the brightness keys work on both GPUs. The service reads
+the override only when it starts, so where no GPU restart follows it is stopped and started again
+from `tick`. The GPU's backlight line reaches the panel only while the EC's source bit `BLSC` (`0x456`
+bit 5) is clear; the driver's switch never touches that bit and the EC keeps it through restarts and
+power-offs, so `backlight_start` clears it in every mode, through the BIOS's method (source 0) where
+the switch's table is loaded and in dGPU-only mode with `WriteGuard::backlight_to_gpu`'s bit write.
+With the NVIDIA GPU on the panel Windows has the brightness keys but no slider of its own.
 `update.*` is the update notice on the About tab; it only reports a newer release and never downloads
 anything. With the daily check on (`checkForUpdates` in `settings.json`, on by default; the controller
 only stores it) a UI timer asks a minute after start, then a day after each check; a failed check is

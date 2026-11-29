@@ -1666,10 +1666,6 @@ void advanced_optimus(const std::filesystem::path& root) {
     c.tick(GetTickCount64() + 7000);
     check(s.memory[dpmf] == 4 && s.memory_writes.size() == 1 && off.platform->restarts == 0,
           "after a resume that reset the byte it is set again, without a GPU restart");
-    check(c.presentation(true, false, 7)["backlight"]["percent"] == 100 && c.execute(BacklightApply{50}).code == 0 &&
-              off.platform->level == 400 && off.platform->source == 2 && c.execute(BacklightApply{5}).code == 1 &&
-              off.platform->level == 400,
-          "in the Dynamic display mode the backlight slider shows and sets the EC level, never below 10%");
     check(c.execute(GsyncKeyApply{false}).code == 0 && off.platform->stored.empty() && off.gpu->entry &&
               setting("optimus-off", "gsyncKey") == false,
           "turning the key off deletes it but keeps the display entry while Advanced Optimus is on");
@@ -1678,13 +1674,6 @@ void advanced_optimus(const std::filesystem::path& root) {
           "turning Advanced Optimus off as well removes the display entry and writes no memory");
     check(c.execute(GpuUnlock{false}).code == 1 && off.gpu->enabled && off.gpu->restarts == 0,
           "after a check box change the GPU unlock refuses its GPU restart until Windows restarts");
-    off.platform->on_nvidia = false;
-    check(c.presentation(true, false, 7)["backlight"]["percent"] == 50 && c.execute(BacklightApply{60}).code == 0 &&
-              off.platform->level == 480,
-          "the backlight slider also works with Intel on the panel");
-    s.memory[dpmf] = 3;
-    check(c.presentation(true, false, 7)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
-          "outside the Dynamic display mode there is no backlight slider");
 
     auto on = run("optimus-start", both, [&](State& st) { memory(st, 3); });
     check(on.rig->state->memory[dpmf] == 4 && on.platform->stored == expected && on.platform->restarts == 1,
@@ -1701,6 +1690,7 @@ void advanced_optimus(const std::filesystem::path& root) {
         "optimus-start", both, [&](State& st) { memory(st, 4); },
         [&](optimus_fixture::Platform& p, GpuFixture& g) {
             p.stored = expected;
+            p.br_source = 3;
             g.entry = true;
         });
     check(again.rig->state->memory_writes.empty() && again.platform->key_writes == 0 && again.platform->restarts == 0 &&
@@ -1717,11 +1707,62 @@ void advanced_optimus(const std::filesystem::path& root) {
               status(*bare.rig->controller, "gsyncKey")["note"].get<std::string>().find("test mode") !=
                   std::string::npos,
           "where the BIOS has no place for the display entry the key is still written and the box says so");
-    auto dynamic = run(
-        "optimus-dynamic", nullptr, [&](State& st) { memory(st, 4); },
-        [](optimus_fixture::Platform& p, GpuFixture&) { p.on_nvidia = true; });
-    check(dynamic.rig->controller->presentation(true, false, 7)["backlight"]["percent"] == 100,
-          "the backlight slider follows the display mode and the panel, not the check boxes");
+    // Screen brightness. The EC's backlight source bit (0x456 bit 5) left set by the switch or by the slider this app
+    // had; the rest of the byte is the EC's.
+    State* held = nullptr;
+    auto stuck = [&](uint8_t mode) {
+        return [&, mode](State& st) {
+            memory(st, mode);
+            st.bytes[0x456] = 0xE8;
+            held = &st;
+        };
+    };
+    auto bios = [&](optimus_fixture::Platform& p) {
+        p.source = 2;
+        p.on_source = [s = held, &p] { s->bytes[0x456] = p.source == 2 ? 0xE8 : 0xC8; };
+    };
+    auto ec_written = [](const Run& r) {
+        std::vector<int> v;
+        for (auto [a, value] : r.rig->state->writes)
+            if (a == 0x456) v.push_back(value);
+        return v;
+    };
+    // The Dynamic mode found on at a start, as after an update of the app: no GPU restart.
+    auto dynamic = run("backlight-dynamic", nullptr, stuck(4), [&](optimus_fixture::Platform& p, GpuFixture&) {
+        bios(p);
+        p.on_nvidia = true;
+    });
+    check(dynamic.platform->br_source == 3 && dynamic.platform->source == 0 &&
+              dynamic.rig->state->bytes[0x456] == 0xC8 && ec_written(dynamic).empty(),
+          "in the Dynamic display mode, whatever the check boxes say, NVIDIA's service is told to set the brightness "
+          "through the driver and the backlight is handed from the EC to the GPU through the BIOS's method");
+    check(dynamic.platform->restarts == 0 && !dynamic.platform->service && dynamic.platform->service_starts == 0,
+          "the display service is stopped to read the new source, without a GPU restart");
+    dynamic.rig->controller->tick(GetTickCount64() + 2000);
+    check(dynamic.platform->service && dynamic.platform->service_starts == 1, "and started again");
+    auto started = run("backlight-start", Json{{"advancedOptimus", true}}, stuck(3),
+                       [&](optimus_fixture::Platform& p, GpuFixture&) { bios(p); });
+    started.rig->controller->tick(GetTickCount64() + 2000);
+    check(started.rig->state->memory[dpmf] == 4 && started.platform->br_source == 3 && started.platform->source == 0 &&
+              started.rig->state->bytes[0x456] == 0xC8 && started.platform->restarts == 1 &&
+              started.platform->restarts_with_service == 0 && started.platform->service_starts == 0,
+          "a start that turns the Dynamic display mode on does the same before its GPU restart, which the display "
+          "service waits out as before");
+    auto hybrid = run("backlight-hybrid", nullptr, stuck(3), [&](optimus_fixture::Platform& p, GpuFixture&) {
+        bios(p);
+        p.br_source = 3;
+    });
+    check(hybrid.platform->source == 0 && hybrid.rig->state->bytes[0x456] == 0xC8 && ec_written(hybrid).empty() &&
+              !hybrid.platform->br_source && hybrid.platform->service,
+          "outside the Dynamic display mode the source override is removed, the display service left alone and a set "
+          "backlight source bit cleared through the BIOS's method");
+    auto dgpu = run("backlight-dgpu", nullptr, stuck(3), [](optimus_fixture::Platform& p, GpuFixture&) {
+        p.acpi = optimus_fixture::tables(false);
+        p.on_nvidia = true;
+        p.source = 2;
+    });
+    check(ec_written(dgpu) == std::vector<int>{0xC8} && dgpu.platform->source == 2,
+          "in dGPU-only mode, where the BIOS's method is not loaded, only the bit is written clear");
 
     auto strange = run("optimus-mode", both, [&](State& st) { memory(st, 2); });
     check(strange.rig->state->memory_writes.empty() && strange.platform->stored == expected &&

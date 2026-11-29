@@ -101,9 +101,17 @@ struct Platform : mech::optimus::Platform {
         service = true;
     }
     std::optional<int> brightness() override { return level; }
-    void set_brightness(int value) override {
-        level = value / 4 * 4;
-        source = 2;
+    std::function<void()> on_source; // The EC's side of a source change
+    void backlight_to_gpu() override {
+        source = 0;
+        if (on_source) on_source();
+    }
+    std::optional<int> br_source; // brSource in NVIDIA's key
+    bool driver_brightness(bool on) override {
+        auto wanted = on ? std::optional(3) : std::nullopt;
+        bool changed = br_source != wanted;
+        br_source = wanted;
+        return changed;
     }
 };
 }

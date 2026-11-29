@@ -163,6 +163,19 @@ bool WriteGuard::display_mode(uint32_t dpmf, uint16_t device) {
         throw std::runtime_error("Display-mode byte reads " + std::to_string(now) + " after writing 4");
     return true;
 }
+bool WriteGuard::backlight_to_gpu(const std::function<void()>& bios) {
+    if (read_only_) throw std::runtime_error("EC diagnostic session is read-only");
+    using namespace ec_backlight;
+    auto current = ec_.read(address);
+    if (!(current & bit)) return false;
+    if (bios)
+        bios();
+    else
+        ec_.write(address, current & ~bit);
+    if (ec_.read(address) & bit)
+        throw std::runtime_error("The EC's backlight source bit (0x456 bit 5) is still set after clearing it");
+    return true;
+}
 config::Limit control_limit(const config::MachineProfile& p, const std::string& key) {
     if (auto i = p.limits.find(key); i != p.limits.end()) return i->second;
     // Controller per-key fallbacks, not UniversalDefaults' whole-map semantics.

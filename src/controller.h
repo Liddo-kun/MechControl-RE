@@ -75,11 +75,6 @@ struct GsyncKeyApply {
 struct AdvancedOptimusApply {
     bool enabled;
 };
-// The panel backlight through the BIOS's EC method, in the Dynamic display mode, where Windows' brightness control
-// does nothing. Percent; not saved.
-struct BacklightApply {
-    int percent;
-};
 // From the UI when the NVIDIA GPU takes the panel: the G-SYNC key's panel firmware word is read then.
 struct PanelOnNvidia {};
 // Millivolts below stock, stored in the BIOS and not in a slot; see VoltageOffset.
@@ -191,7 +186,7 @@ using ControlCommand =
                  CoolerRequest, BatteryPage, UiRead, UiPage, UiPreflight, FanMaster, FanEdit, FanRead, PowerTransition,
                  EcBypassApply, CoolerFlag, ChargeLimitApply, AcAutoBootApply, GpuKeepAwakeApply, UpdateCheckApply,
                  VoltageOffsetApply, VfRead, VfApply, VfForget, VfIntro, GsyncKeyApply, AdvancedOptimusApply,
-                 BacklightApply, PanelOnNvidia>;
+                 PanelOnNvidia>;
 // How the worker treats each command. Every command needs an entry: command_traits() fails to compile without one.
 struct CommandTraits {
     bool notification = false; // Lifecycle event, run even during the wait for a blocking device operation.
@@ -228,7 +223,6 @@ inline CommandTraits traits(const UpdateCheckApply&) { return {.present = true};
 inline CommandTraits traits(const VoltageOffsetApply&) { return {.present = true}; }
 inline CommandTraits traits(const GsyncKeyApply&) { return {.stale = tab::display}; }
 inline CommandTraits traits(const AdvancedOptimusApply&) { return {.stale = tab::display}; }
-inline CommandTraits traits(const BacklightApply&) { return {.stale = tab::display}; }
 inline CommandTraits traits(const PanelOnNvidia&) { return {.posts = false}; }
 inline CommandTraits traits(const LightingApply&) { return {.stale = tab::lighting}; }
 inline CommandTraits traits(const LightingIdle&) { return {.stale = tab::lighting}; }
@@ -379,8 +373,7 @@ private:
         run(const PowerTransition&), run(const EcBypassApply&), run(const CoolerFlag&), run(const ChargeLimitApply&),
         run(const AcAutoBootApply&), run(const GpuKeepAwakeApply&), run(const UpdateCheckApply&),
         run(const VoltageOffsetApply&), run(const VfRead&), run(const VfApply&), run(const VfForget&),
-        run(const VfIntro&), run(const GsyncKeyApply&), run(const AdvancedOptimusApply&), run(const BacklightApply&),
-        run(const PanelOnNvidia&);
+        run(const VfIntro&), run(const GsyncKeyApply&), run(const AdvancedOptimusApply&), run(const PanelOnNvidia&);
     cli::Reply cli(const std::vector<std::string>&);
     config::Json status();
     config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget();
@@ -414,6 +407,7 @@ private:
     void apply_temp_target(int celsius);
     config::Json temp_target_status();
     void optimus_start();
+    bool backlight_start(bool switching);
     std::optional<uint16_t> panel_firmware() const;
     void panel_read(std::string& log);
     bool gsync_store(bool on, std::string& log);
@@ -422,8 +416,6 @@ private:
     void optimus_restart(const std::string& log);
     config::Json optimus_status(bool wanted, const std::string& reason, const std::string& note,
                                 bool fixable = false) const;
-    bool backlight_live();
-    config::Json backlight_status();
     nv::Api& vf_api();
     std::filesystem::path vf_directory() const;
     std::shared_ptr<VfReading> vf_read(nv::Api&);
@@ -475,7 +467,7 @@ private:
     uint32_t dpmf_ = 0;                // The display-mode byte's address where Advanced Optimus is offered.
     uint16_t gpu_device_ = 0;          // The NVIDIA GPU's PCI device ID, which the BIOS keeps before that byte.
     ULONGLONG optimus_at_ = 0;         // The display-mode check after a resume.
-    ULONGLONG display_service_at_ = 0; // NVIDIA's display service is started again, after the startup GPU restart.
+    ULONGLONG display_service_at_ = 0; // NVIDIA's display service is started again, after startup stopped it.
     bool display_pending_ = false; // A check box changed the key or entry; no live GPU restart until Windows restarts.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.
     EcSession& session_;
@@ -491,7 +483,6 @@ private:
     // See Controller::charge_limit. Unsupported lasts until the app restarts.
     enum class Hold { unknown, probing, confirmed, unsupported } hold_ = Hold::unknown;
     ULONGLONG charge_at_ = 0;
-    std::optional<bool> dimming_; // What this run last set; the panel's line cannot be read
     int probe_checks_ = 0;
     uint8_t probe_restore_ = 0;
     std::string charge_reason_, charge_note_, power_off_;
@@ -500,6 +491,7 @@ private:
     std::optional<config::Json> battery_sample_;
     bool peripheral_hardware_ = true, dimming_available_ = false;
     bool panel_oled_ = false; // The internal panel's EDID says OLED: no local dimming.
+    std::optional<bool> dimming_; // What this run last set; the panel's line cannot be read
     std::unique_ptr<ThermalProtection> thermal_;
     config::FanSettings fan_intent_;
     std::optional<config::UserProfile> saved_profile_;
