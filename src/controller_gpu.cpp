@@ -17,7 +17,7 @@ std::string Controller::nvidia_unavailable() const {
     if (!nvidia_error_.empty()) return nvidia_error_;
     if (!nvidia_available_) return "No NVIDIA GPU control on this machine";
     return gpu_extend()
-               ? "NVIDIA not connected; to use current limits, turn on the GPU unlock under Show advanced controls"
+               ? "NVIDIA not connected; to use current limits, turn on the GPU unlock under Power > Advanced"
                : "NVIDIA not connected; current limits need the GPU unlock, which is unavailable on this model";
 }
 nv::Power& Controller::open_nvidia() {
@@ -161,7 +161,7 @@ void Controller::validate_currents(const GpuSettings& g) {
         if (!r) throw std::runtime_error(std::string("This GPU has no ") + name + " current limit");
         if (*v < std::max(1000, int(r->min)) || *v > std::min(r->allowed(unlock), int(r->max)))
             throw std::runtime_error(
-                "Current outside active range; higher ceilings need the GPU unlock (Power tab, advanced controls) or a GPU restart");
+                "Current outside active range; higher ceilings need the GPU unlock (Power > Advanced) or a GPU restart");
     };
     validate(g.nvvdd_ma, c.nv, "NVVDD");
     validate(g.msvdd_ma, c.ms, "MSVDD");

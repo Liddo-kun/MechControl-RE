@@ -1437,7 +1437,7 @@ ControlResult Controller::run(const UiPage& c) {
 }
 ControlResult Controller::run(const UiRead& c) {
     Json data = Json::object();
-    if (c.page == 4) data = *execute(PeripheralRead{}).peripherals;
+    if (c.page == 4 || c.page == 7) data = *execute(PeripheralRead{}).peripherals; // Lighting, Display
     if (c.page == 3 && features_.battery()) try {
             data["battery"] = battery_status();
         } catch (const std::exception& e) {

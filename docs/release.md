@@ -96,7 +96,7 @@ sleeps. It is off by default.
 
 ## CPU core voltage offset
 
-**Power > Show advanced controls > CPU core voltage offset** lowers the CPU core voltage by
+**Power > Advanced > CPU core voltage offset** lowers the CPU core voltage by
 up to 100 mV. It appears only where the BIOS takes this setting from the OEM Control Center
 (known on GM5TG0O, BIOS N.1.07A05). The BIOS keeps the value, not a profile, and applies it
 from the second restart after you change it. MechControl cannot read what the CPU applies;
@@ -111,7 +111,7 @@ profile's offset over this one, so its services must not start with Windows eith
 
 ## G-SYNC and Advanced Optimus
 
-Two settings under **Power > Show advanced controls**, both off by default and not supported by the
+Two settings on the **Display** tab, both off by default and not supported by the
 laptop makers. Tested on the X6AR55xY (the XMG NEO 16 E25 board) with an RTX 5090. Nothing is
 flashed; both take effect at the next Windows restart.
 
@@ -124,7 +124,8 @@ GPU and a screen that declares adaptive sync, and works while the NVIDIA GPU dri
 NVIDIA Control Panel's **Manage Display Mode** can move the screen between the Intel and NVIDIA GPUs
 without a restart. The BIOS resets it at every start, so MechControl sets it again and restarts the
 GPU, pausing NVIDIA's display service for about 10 seconds, so NVIDIA Control Panel may not open right
-after sign-in. The screen goes black briefly when it changes GPU. With it on, Windows' brightness
+after sign-in. The screen goes black briefly when it changes GPU. Apps that hook into the display or
+other programs, such as Apollo, Sunshine or ransomware shields, can make the switch fail. With it on, Windows' brightness
 control and the brightness keys do nothing; **Screen backlight** sets the backlight instead.
 
 ## V/F curve

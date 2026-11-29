@@ -98,7 +98,7 @@ void ControlWorker::run(std::stop_token stop) {
     try {
         std::unique_ptr<EcSession> session;
         std::unique_ptr<Controller> controller;
-        unsigned dirty_pages = 0x7f;
+        unsigned dirty_pages = tab::all;
         std::optional<Counters> counters;
         unsigned published_state = 0;
         auto presentation = [&](bool live = false) {

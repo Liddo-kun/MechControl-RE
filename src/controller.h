@@ -202,9 +202,9 @@ struct CommandTraits {
     bool catalog = false;      // Changes slot names or contents.
     bool present = false;      // Refreshes the presentation even without stale tabs.
 };
-// Tabs as bits, in UI order.
+// Tabs as bits of their page numbers (the UI's page order).
 namespace tab {
-inline constexpr unsigned power = 1, fans = 2, failsafe = 4, battery = 8, lighting = 16, all = 0x7f;
+inline constexpr unsigned power = 1, fans = 2, failsafe = 4, battery = 8, lighting = 16, display = 128, all = 0xff;
 }
 inline CommandTraits traits(const CpuApply&) { return {.stale = tab::power}; }
 inline CommandTraits traits(const GpuApply&) { return {.stale = tab::power}; }
@@ -226,13 +226,13 @@ inline CommandTraits traits(const AcAutoBootApply&) { return {.stale = tab::batt
 inline CommandTraits traits(const GpuKeepAwakeApply&) { return {.present = true}; }
 inline CommandTraits traits(const UpdateCheckApply&) { return {.present = true}; }
 inline CommandTraits traits(const VoltageOffsetApply&) { return {.present = true}; }
-inline CommandTraits traits(const GsyncKeyApply&) { return {.stale = tab::power}; }
-inline CommandTraits traits(const AdvancedOptimusApply&) { return {.stale = tab::power}; }
-inline CommandTraits traits(const BacklightApply&) { return {.stale = tab::power}; }
+inline CommandTraits traits(const GsyncKeyApply&) { return {.stale = tab::display}; }
+inline CommandTraits traits(const AdvancedOptimusApply&) { return {.stale = tab::display}; }
+inline CommandTraits traits(const BacklightApply&) { return {.stale = tab::display}; }
 inline CommandTraits traits(const PanelOnNvidia&) { return {.posts = false}; }
 inline CommandTraits traits(const LightingApply&) { return {.stale = tab::lighting}; }
 inline CommandTraits traits(const LightingIdle&) { return {.stale = tab::lighting}; }
-inline CommandTraits traits(const DimmingApply&) { return {.stale = tab::lighting}; }
+inline CommandTraits traits(const DimmingApply&) { return {.stale = tab::display}; }
 inline CommandTraits traits(const PeripheralRead&) { return {}; }
 inline CommandTraits traits(const CoolerRequest&) { return {}; }
 inline CommandTraits traits(const UiRead& c) { return {.fresh = c.page >= 0 ? 1u << c.page : 0}; }

@@ -192,7 +192,7 @@ the GPU it also watches Kernel-Power event 566 (going to sleep) and stops on it,
 sends no suspend broadcast. The fault is waking a GPU that has just powered down, so it uses Direct3D
 only, the path reported safe, and the NVIDIA reads elsewhere skip a GPU outside D0. Direct3D and the
 event log API are delay-loaded.
-`optimus.*` and `controller_optimus.cpp` are two independent opt-in settings for boards whose BIOS
+`optimus.*` and `controller_optimus.cpp` are two independent opt-in settings on the Display tab for boards whose BIOS
 lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVIDIA GPU is present.
 The profile's `advancedOptimus` only records known panel firmware words.
 - The G-SYNC key (`gsyncKey`) needs readable host bridge, GPU and panel IDs and a panel EDID that
@@ -220,7 +220,7 @@ key, entry or byte, and the delayed GPU check restores what that resets. NVIDIA'
 that restart and started again from `tick` 10 s later: running through the restart, it has broken the
 switch that follows. After a live switch
 the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
-DPMF reads 4, Windows' brightness control does nothing on either GPU, and the Power tab shows a
+DPMF reads 4, Windows' brightness control does nothing on either GPU, and the Display tab shows a
 backlight slider that calls the BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC,
 `BLSC`).
 `update.*` is the update notice on the About tab; it only reports a newer release and never downloads

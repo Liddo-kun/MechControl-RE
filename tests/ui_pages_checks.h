@@ -24,7 +24,7 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
         check(condition(), "production page delivery settled");
     };
     auto page = [&](int p) {
-        TabCtrl_SetCurSel(tabs_, p);
+        showPage(p);
         selectPage();
         pump();
     };
@@ -151,6 +151,11 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
               text(get(voltageOffsetId + 1000)) == L"-48 mV",
           "an offered voltage offset shows the BIOS's request and range");
     capture(L"power-voltage");
+    // The Display tab: Local Dimming alone, then the G-SYNC key and Advanced Optimus as the controller offers them.
+    page(displayPage);
+    wait([&] { return state_.value("readPage", -3) == displayPage; });
+    check(IsWindowVisible(get(dimmingId)) && !IsWindowVisible(get(gsyncId)) && !IsWindowVisible(get(optimusId)),
+          "the Display tab shows Local Dimming, and no G-SYNC or Advanced Optimus box where neither is offered");
     // A panel with adaptive sync on a board without the display switch: the G-SYNC box alone.
     offered["gsyncKey"] = {{"available", true}, {"reason", ""}, {"enabled", false}, {"note", ""}};
     presentation(Json{{"advanced", offered}}, false);
@@ -168,7 +173,8 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
               g.top < o.top && IsWindowVisible(get(backlightId)) && number(backlightId) == 60 &&
               text(get(backlightId + 1000)) == L"60 %",
           "G-SYNC shows above Advanced Optimus and, in the Dynamic display mode, the backlight slider");
-    capture(L"power-optimus");
+    capture(L"display");
+    page(0);
     bottom(false);
     SendMessageW(get(coolerFlagId), BM_SETCHECK, BST_CHECKED, 0);
     command(coolerFlagId, BN_CLICKED);
@@ -220,7 +226,7 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
         SendMessageW(window_, WM_HSCROLL, TB_THUMBPOSITION, reinterpret_cast<LPARAM>(get(thresholdId)));
     };
     page(2);
-    wait([&] { return TabCtrl_GetCurSel(tabs_) == 2; });
+    wait([&] { return shownPage() == 2; });
     trigger(65);
     command(protectionApplyId, BN_CLICKED);
     wait([&] { return !busy_ && state_["protection"]["thresholdC"] == 65; });
@@ -332,8 +338,9 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     capture(L"about");
     // The V/F Curve tab on the fake driver: made when first shown and opened on the worker; then a slider, the memory
     // offset and a point offset, Apply with the readback once the driver settles, every number, Restore and Load.
-    check(vfOffered_ && TabCtrl_GetItemCount(tabs_) == vfPage + 1 && !vf_,
-          "an NVIDIA GPU offers the V/F Curve tab, which is made only when shown");
+    check(vfOffered_ && TabCtrl_GetItemCount(tabs_) == vfPage + 1 && pageAt(vfPage - 1) == vfPage &&
+              pageAt(vfPage) == aboutPage && !vf_,
+          "an NVIDIA GPU offers the V/F Curve tab, before About, which is made only when shown");
     page(vfPage);
     check(vf_ != nullptr, "showing the V/F Curve tab makes it");
     auto vfText = [&] { return vf_->text(); };

@@ -40,9 +40,10 @@ constexpr wchar_t mainClass[] = L"MechControl.Native.Main";
 constexpr wchar_t panelClass[] = L"MechControl.Native.Panel";
 constexpr UINT trayMessage = WM_APP + 2, fanEditMessage = WM_APP + 4;
 constexpr int appIconId = 1; // resources/app.rc; the lowest icon ID is the one Explorer shows for the executable.
-// The tabs made at startup, Power to About (which holds the system information), then the V/F Curve tab, which is
-// offered on an NVIDIA GPU only.
-constexpr int pageCount = 7, vfPage = pageCount;
+// The pages made at startup, Power to About (which holds the system information) and Display, then the V/F Curve tab,
+// which is offered on an NVIDIA GPU only. The tabs show them in tabOrder, About last; a tab's lParam is its page.
+constexpr int aboutPage = 6, displayPage = 7, pageCount = 8, vfPage = pageCount;
+constexpr int tabOrder[]{0, 1, 2, 3, 4, displayPage, 5, vfPage, aboutPage};
 // GUID_CONSOLE_DISPLAY_STATE and GUID_ACDC_POWER_SOURCE.
 constexpr GUID displayState{0x6FE69556, 0x704A, 0x47A0, {0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47}},
     powerSource{0x5D3E9A59, 0xE9D5, 0x4B00, {0xA6, 0xBD, 0xFF, 0x34, 0xFF, 0x51, 0x65, 0x48}};
@@ -83,9 +84,6 @@ enum Id {
     voltageOffsetId,
     voltageApplyId,
     gpuTargetId,
-    gsyncId,
-    optimusId,
-    backlightId,
     boostId = 300,
     switchId,
     switchMsId,
@@ -121,8 +119,11 @@ enum Id {
     logoSupportId,
     zoneBaseId = 600,
     idleId = 660,
-    dimmingId,
     lightingReadId,
+    dimmingId = 700,
+    gsyncId,
+    optimusId,
+    backlightId,
     devicesId = 800,
     scanId,
     connectId,
@@ -532,7 +533,7 @@ private:
         auto app = reinterpret_cast<Application*>(data);
         if (message == WM_COMMAND) {
             app->show();
-            TabCtrl_SetCurSel(app->tabs_, 2);
+            app->showPage(2);
             app->selectPage();
             DestroyWindow(window);
             return 0;
@@ -558,6 +559,28 @@ private:
         for (int i = 0; i < pageCount; ++i)
             if (pages_[i].window == page) return i;
         return -1;
+    }
+    // The page a tab shows; -1 for none.
+    int pageAt(int tab) const {
+        TCITEMW item{TCIF_PARAM};
+        item.lParam = -1;
+        TabCtrl_GetItem(tabs_, tab, &item);
+        return int(item.lParam);
+    }
+    int shownPage() const { return pageAt(TabCtrl_GetCurSel(tabs_)); }
+    void showPage(int page) {
+        for (int i = 0, n = TabCtrl_GetItemCount(tabs_); i < n; ++i)
+            if (pageAt(i) == page) TabCtrl_SetCurSel(tabs_, i);
+    }
+    // Inserts a page's tab where tabOrder puts it among the tabs there.
+    void addTab(int page, const wchar_t* name) {
+        auto rank = [](int p) { return std::ranges::find(tabOrder, p) - std::begin(tabOrder); };
+        int at = 0;
+        while (at < TabCtrl_GetItemCount(tabs_) && rank(pageAt(at)) < rank(page)) ++at;
+        TCITEMW item{TCIF_TEXT | TCIF_PARAM};
+        item.pszText = const_cast<wchar_t*>(name);
+        item.lParam = page;
+        TabCtrl_InsertItem(tabs_, at, &item);
     }
     void set(int id, const std::wstring& value) {
         if (text(get(id)) != value) {
@@ -662,12 +685,9 @@ private:
         tabs_ = control(window_, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, tabsId);
         styleTabs(tabs_);
         const wchar_t* names[]{L"Power",         L"Fan Control", L"Thermal Failsafe", L"Battery", L"Lighting",
-                               L"Liquid Cooler", L"About"};
+                               L"Liquid Cooler", L"About",       L"Display"};
         for (int i = 0; i < pageCount; ++i) {
-            TCITEMW item{};
-            item.mask = TCIF_TEXT;
-            item.pszText = const_cast<wchar_t*>(names[i]);
-            TabCtrl_InsertItem(tabs_, i, &item);
+            addTab(i, names[i]);
             pages_[i].window = CreateWindowExW(WS_EX_CONTROLPARENT, panelClass, L"",
                                                WS_CHILD | WS_VSCROLL | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0,
                                                window_, nullptr, instance_, nullptr);
@@ -696,7 +716,7 @@ private:
         SendMessageW(get(inputId), TBM_SETLINESIZE, 0, 100); // Board input moves in milliamps; arrow keys step 0.1 A.
         button(0, powerApplyId, L"&Apply", true);
         button(0, powerReadId, L"Read from EC");
-        row(0, advancedId, L"<a>Show advanced controls</a>", WC_LINK, WS_TABSTOP | LWS_TRANSPARENT);
+        row(0, advancedId, L"<a>Show</a>", WC_LINK, WS_TABSTOP | LWS_TRANSPARENT);
         support(0, cpuSupportId, L"CPU power control");
         support(0, gpuSupportId, L"GPU power control");
         support(0, unlockSupportId, L"NVIDIA GPU unlock");
@@ -706,9 +726,6 @@ private:
         slider(0, voltageOffsetId, L"CPU core voltage offset", 0, 1, 0);
         button(0, voltageApplyId, L"Apply offset");
         check(0, coolerFlagId, L"Tell the EC a liquid cooler is connected");
-        check(0, gsyncId, L"Unlock G-SYNC on the laptop screen");
-        check(0, optimusId, L"Unlock Advanced Optimus");
-        slider(0, backlightId, L"Screen backlight", 10, 100, 100);
         tooltip_ = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                    CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window_, nullptr,
                                    instance_, nullptr);
@@ -794,8 +811,11 @@ private:
         }
         combo(4, idleId,
               {L"Off", L"10 seconds", L"30 seconds", L"1 minute", L"2 minutes", L"5 minutes", L"10 minutes"});
-        check(4, dimmingId, L"Enable Local Dimming");
         button(4, lightingReadId, L"Read from EC");
+        check(displayPage, dimmingId, L"Enable Local Dimming");
+        check(displayPage, gsyncId, L"Unlock G-SYNC on the laptop screen");
+        check(displayPage, optimusId, L"Unlock Advanced Optimus");
+        slider(displayPage, backlightId, L"Screen backlight", 10, 100, 100);
         combo(5, devicesId, {});
         button(5, scanId, L"Scan");
         button(5, connectId, L"Connect");
@@ -811,11 +831,11 @@ private:
         rgb(5, coolerRgbOnId);
         combo(5, rgbModeId, {L"Static", L"Breathe", L"Colorful", L"Breathe Color"});
         button(5, coolerRgbApplyId, L"Apply", true);
-        row(6, updateStatusId, L"", WC_LINK, WS_TABSTOP | LWS_TRANSPARENT | LWS_NOPREFIX);
-        button(6, checkNowId, L"Check now");
-        check(6, updateCheckId, L"Check for updates daily");
-        row(6, githubId, L"GitHub", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
-        row(6, discordId, L"Discord", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
+        row(aboutPage, updateStatusId, L"", WC_LINK, WS_TABSTOP | LWS_TRANSPARENT | LWS_NOPREFIX);
+        button(aboutPage, checkNowId, L"Check now");
+        check(aboutPage, updateCheckId, L"Check for updates daily");
+        row(aboutPage, githubId, L"GitHub", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
+        row(aboutPage, discordId, L"Discord", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
         showUpdate();
         progress_ = control(window_, PROGRESS_CLASSW, L"Device operation progress", PBS_MARQUEE, 0);
         ShowWindow(progress_, SW_HIDE);
@@ -989,13 +1009,14 @@ private:
         int page = index(p.window);
         auto sections = [&](bool place) {
             Sections s(*this, p, rc.right, place);
-            page == 0   ? layoutPower(s)
-            : page == 1 ? layoutFans(s)
-            : page == 2 ? layoutThermal(s)
-            : page == 3 ? layoutBattery(s)
-            : page == 4 ? layoutLighting(s)
-            : page == 5 ? layoutCooler(s)
-                        : layoutInfo(s);
+            page == 0             ? layoutPower(s)
+            : page == 1           ? layoutFans(s)
+            : page == 2           ? layoutThermal(s)
+            : page == 3           ? layoutBattery(s)
+            : page == 4           ? layoutLighting(s)
+            : page == 5           ? layoutCooler(s)
+            : page == displayPage ? layoutDisplay(s)
+                                  : layoutInfo(s);
             return s.finish();
         };
         p.range(sections(false));
@@ -1049,13 +1070,15 @@ private:
         s.put(get(powerApplyId), s.x, s.y, ref(110), s.button);
         s.put(get(powerReadId), s.x + ref(120), s.y, ref(140), s.button);
         s.y += ref(44);
-        // Collapsed by default. Controls withheld for an unverified model or firmware stay visible, greyed, with the
-        // reason; the cooler flag appears only when the EC reports cooler support.
+        // Collapsed by default to its title, with Show/Hide at the title's right end. Controls withheld for an
+        // unverified model or firmware stay visible, greyed, with the reason; the cooler flag appears only when the EC
+        // reports cooler support.
         auto advanced = state_.value("advanced", Json::object());
         bool flag = advanced.value("coolerFlag", Json::object()).value("available", false), expanded = advanced_;
-        s.put(get(advancedId), s.x + ref(3), s.y, s.extent(font_, L"Hide advanced controls") + ref(8), s.line);
-        s.y += s.line + ref(14);
-        if (expanded) s.open(L"Advanced");
+        int middle = s.y + ref(titleTop) + s.titleHeight / 2, link = s.extent(font_, L"Hide") + ref(8);
+        s.open(L"Advanced");
+        s.put(get(advancedId), s.end - link, middle - s.line / 2, link, s.line);
+        if (!expanded) s.y -= ref(12); // As much space below the title as above it.
         // A GPU the NVIDIA controls cannot work on gets none of them, not greyed ones.
         bool nvidia = gpu && state_.value("nvidiaOffered", true);
         s.check(unlockId, expanded && nvidia, font_);
@@ -1092,30 +1115,7 @@ private:
             note(
                 L"Switches the EC to its liquid-cooler fan and GPU tables and changes some hardware signals whose purpose is unknown. Does not lift custom or adapter limits.",
                 muted, ref(2));
-        // Each only where its check passed, or while its setting is on so that it can be turned off.
-        bool gsync = expanded && advanced.value("gsyncKey", Json()).is_object();
-        if (gsync) s.y += ref(8);
-        s.check(gsyncId, gsync, font_);
-        if (gsync) {
-            note(
-                L"Loads this laptop's encrypted NVIDIA certification key and certified-display entry into the driver, and keeps them there.",
-                muted, ref(2));
-            note(gsyncText_, gsyncError_ ? palette().error : muted, ref(2));
-        }
-        bool optimus = expanded && advanced.value("advancedOptimus", Json()).is_object();
-        if (optimus) s.y += ref(8);
-        s.check(optimusId, optimus, font_);
-        if (optimus) {
-            note(
-                L"Patches the BIOS's hidden display switch in memory, so NVCPL (Manage Display Mode) can move the screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that keep the switching stable.",
-                muted, ref(2));
-            s.y = s.paragraph(
-                L"With this on, use the slider below for screen brightness; Windows' own control stops working.",
-                noteLeft, s.y + ref(2), noteLeft + wrap, muted, bold_);
-            note(optimusText_, optimusError_ ? palette().error : muted, ref(2));
-        }
-        s.slide(backlightId, s.columns({backlightId}, L"100 %"), expanded && backlightShown_);
-        if (expanded) s.close();
+        s.close();
         int liveTop = -1;
         if (nvidia) {
             s.open(L"GPU Limits (live)");
@@ -1351,8 +1351,7 @@ private:
         s.supportNote(batterySupportId, true, palette().error, s.left + s.pad, ref(3), s.end - s.left - 2 * s.pad);
         s.close();
     }
-    // The logo, keyboard and light bar zones, then Idle Timer and Local Dimming, as in the reference LightingTab.
-    // The last two sit side by side instead of stacked.
+    // The logo, keyboard and light bar zones, then Idle Timer, as in the reference LightingTab.
     void layoutLighting(Sections& s) {
         int row = ref(36);
         std::array<RECT, 3> swatches{};
@@ -1371,23 +1370,59 @@ private:
             s.y += s.button;
             s.close();
         }
-        // Both sections fit their content or title, whichever is wider.
-        const wchar_t *idleTitle = L"Idle Timer (Keyboard + Light Bar)", *dimmingTitle = L"Local Dimming (Mini-LED)";
-        int top = s.y, combo = s.left + s.pad + s.extent(font_, L"Turn off after:") + ref(16),
-            idle = s.fit(idleTitle, s.x, combo + ref(140) + ref(15));
-        int dimmingX = idle + ref(12), dimmingLeft = dimmingX + ref(15), check = s.checkWidth(dimmingId, font_);
-        s.open(idleTitle, s.x, idle);
+        // The section fits its content or title, whichever is wider.
+        const wchar_t* idleTitle = L"Idle Timer (Keyboard + Light Bar)";
+        int combo = s.left + s.pad + s.extent(font_, L"Turn off after:") + ref(16);
+        s.open(idleTitle, s.x, s.fit(idleTitle, s.x, combo + ref(140) + ref(15)));
         s.say(L"Turn off after:", s.left + s.pad, s.y + ref(6));
         s.put(get(idleId), combo, s.y + ref(2), ref(140), ref(300));
-        s.put(get(dimmingId), dimmingLeft, s.y + (row - s.box) / 2, check, s.box);
         s.y += row;
         s.close();
-        s.frames.push_back(
-            {{dimmingX, top, s.fit(dimmingTitle, dimmingX, dimmingLeft + check + ref(15)), s.frames.back().rect.bottom},
-             dimmingTitle});
         s.put(get(lightingReadId), s.x, s.y, ref(140), s.button);
         s.y += s.button;
         if (s.place) swatches_ = swatches;
+    }
+    // Local Dimming, then the G-SYNC key and Advanced Optimus, each only where its check passed or while its setting
+    // is on, so that it can be turned off. The backlight slider shows in the Dynamic display mode.
+    void layoutDisplay(Sections& s) {
+        int noteLeft = s.left + ref(3) + s.pad,
+            wrap = std::max(ref(60), std::min(ref(600) - 2 * s.pad, s.end - noteLeft - s.pad));
+        auto note = [&](const std::wstring& t, COLORREF color, HFONT font = nullptr) {
+            if (!t.empty()) s.y = s.paragraph(t, noteLeft, s.y + ref(2), noteLeft + wrap, color, font ? font : font_);
+        };
+        auto muted = palette().muted;
+        s.open(L"Local Dimming (Mini-LED)");
+        s.check(dimmingId, true, font_);
+        s.close();
+        auto advanced = state_.value("advanced", Json::object());
+        bool gsync = advanced.value("gsyncKey", Json()).is_object(),
+             optimus = advanced.value("advancedOptimus", Json()).is_object();
+        if (gsync) s.open(L"G-SYNC");
+        s.check(gsyncId, gsync, font_);
+        if (gsync) {
+            note(L"Loads this laptop's encrypted NVIDIA certification key and certified-display entry into the driver, "
+                 L"and keeps them there.",
+                 muted);
+            note(gsyncText_, gsyncError_ ? palette().error : muted);
+            s.close();
+        }
+        if (optimus) s.open(L"Advanced Optimus");
+        s.check(optimusId, optimus, font_);
+        if (optimus) {
+            note(
+                L"Patches the BIOS's hidden display switch in memory, so NVCPL (Manage Display Mode) can move the "
+                L"screen between the Intel and NVIDIA GPUs without a restart. MechControl also applies workarounds that "
+                L"keep the switching stable.",
+                muted);
+            note(L"With this on, use the slider below for screen brightness; Windows' own control stops working.",
+                 muted, bold_);
+            note(L"Apps like Apollo, Sunshine and ransomware shields can make switching fail. Disable them before "
+                 L"reporting issues.",
+                 palette().error);
+            note(optimusText_, optimusError_ ? palette().error : muted);
+        }
+        s.slide(backlightId, s.columns({backlightId}, L"100 %"), optimus && backlightShown_);
+        if (optimus) s.close();
     }
     // The connection, Radiator Fan, Pump and LED sections, as in the reference LiquidCoolerTab. The LED section fits
     // its contents.
@@ -1613,7 +1648,7 @@ private:
         if (index == 4)
             for (int zone = 0; zone < 3; ++zone) swatch(swatches_[zone], zoneBaseId + zone * 16);
         if (index == 5) swatch(coolerSwatch_, coolerRgbOnId);
-        if (index == 6) {
+        if (index == aboutPage) {
             DrawIconEx(dc, aboutIcon_.left, aboutIcon_.top, aboutIcons_[0], aboutIcon_.right - aboutIcon_.left,
                        aboutIcon_.bottom - aboutIcon_.top, 0, nullptr, DI_NORMAL);
             for (int i = 0; i < 9; ++i)
@@ -1804,11 +1839,8 @@ private:
             tip(reinterpret_cast<UINT_PTR>(get(dlppcId)), dlppcTip_, TTF_IDISHWND, TTM_UPDATETIPTEXTW);
         }
         // Text that changes the layout relays out the page; live readings only repaint the table.
-        const auto& shown = state_.value("advanced", Json::object());
         auto key = cpuNote_ + L'\n' + cpuPreset_ + L'\n' + powerHint_ + L'\n' + liveReason_ + L'\n' +
                    text(get(unlockId)) + L'\n' + bypassText_ + L'\n' + voltageText_ + L'\n' +
-                   (shown.value("gsyncKey", Json()).is_object() ? gsyncText_ : L"-") + L'\n' +
-                   (shown.value("advancedOptimus", Json()).is_object() ? optimusText_ : L"-") +
                    std::to_wstring(int(advanced_) + 4 * offered + 16 * tempTargetShown() +
                                    8 * state_.value("advanced", Json::object())
                                            .value("voltageOffset", Json::object())
@@ -1846,7 +1878,7 @@ private:
         GetClientRect(tabs_, &page);
         TabCtrl_AdjustRect(tabs_, FALSE, &page);
         MapWindowPoints(tabs_, window_, reinterpret_cast<POINT*>(&page), 2);
-        int selected = TabCtrl_GetCurSel(tabs_);
+        int selected = shownPage();
         for (int i = 0; i < pageCount; ++i) {
             place(pages_[i].window, page.left, page.top, page.right - page.left, page.bottom - page.top);
             if (all || i == selected) layoutPage(pages_[i]);
@@ -2034,7 +2066,7 @@ private:
               pageArea_.bottom - pageArea_.top);
     }
     void selectPage() {
-        int page = TabCtrl_GetCurSel(tabs_);
+        int page = shownPage();
         if (page == vfPage && !vf_) openVf();
         // The window may have been resized while the page was hidden.
         if (page < pageCount) layoutPage(pages_[page]);
@@ -2161,12 +2193,12 @@ private:
         return MessageBoxW(window_, message, title, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
     }
     void read() {
-        int page = TabCtrl_GetCurSel(tabs_);
+        int page = shownPage();
         if (page == vfPage) {
             vf_->read();
             return;
         }
-        const int lo[]{200, 300, 400, 500, 600, 800, 700};
+        const int lo[]{200, 300, 400, 500, 600, 800, 900, 700};
         eraseEdits(lo[page], lo[page] + 99);
         if (page == 1) {
             boundCharts_.clear();
@@ -2530,7 +2562,7 @@ private:
             }
             break;
         case lightingReadId:
-            eraseEdits(zoneBaseId, dimmingId);
+            eraseEdits(zoneBaseId, lightingReadId);
             request(UiRead{4});
             break;
         case idleId:
@@ -2616,7 +2648,7 @@ private:
     }
     void hints() {
         if (!ready_ || !IsWindowVisible(window_)) return;
-        int page = TabCtrl_GetCurSel(tabs_);
+        int page = shownPage();
         if (page == 1 && state_.contains("fan")) refreshFans();
         if (page == 2 && state_.contains("protection")) refreshThermal();
         if (page == 4)
@@ -2769,29 +2801,6 @@ private:
             if (offset.value("available", false))
                 value(voltageOffsetId, offset.value("millivolts", 0), 0, offset.value("max", 0));
             voltageText_ = w(offset.value("note", std::string{}));
-            // The G-SYNC key and Advanced Optimus: the box, and why it is unavailable or the last failure.
-            auto display = [&](const char* name, int id, std::wstring& text, bool& error) {
-                auto f = advanced.value(name, Json());
-                if (!f.is_object()) return;
-                bool available = f.value("available", false), on = f.value("enabled", false);
-                checked(id, on);
-                enable(id, available || on);
-                auto note = w(f.value("note", std::string{}));
-                error = !available || !note.empty();
-                text = !available      ? L"Unavailable: " + w(f.value("reason", std::string{})) + L"."
-                       : !note.empty() ? note + (note.ends_with(L".") ? L"" : L".")
-                                       : std::wstring();
-            };
-            display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
-            display("advancedOptimus", optimusId, optimusText_, optimusError_);
-            // The EC backlight, in the Dynamic display mode.
-            auto light = state_.value("backlight", Json());
-            bool shown = light.is_object() && light.contains("percent");
-            if (shown) value(backlightId, std::clamp(light["percent"].get<int>(), 10, 100), 10, 100);
-            if (shown != backlightShown_) {
-                backlightShown_ = shown;
-                layoutPage(pages_[0]);
-            }
             // The status line only explains an automatic turn-off or a failure to clear.
             bypassText_ = clearing || (!active && status != L"Off (turned off)") ? status : L"";
             bypassError_ = clearing;
@@ -2869,8 +2878,9 @@ private:
             if (state_.contains("batteryMode") && !edited_.contains(batteryModeId))
                 SendMessageW(get(batteryModeId), CB_SETCURSEL, state_["batteryMode"].get<int>(), 0);
         }
-        if (page == 6) refreshInfo();
+        if (page == aboutPage) refreshInfo();
         if (page >= 3 && page <= 5) bindPeripherals(page);
+        if (page == displayPage) bindDisplay();
         boundPages_[page] = true;
         updating_ = false;
         hints();
@@ -2901,9 +2911,7 @@ private:
         }
         if (j.value("vfCurve", false) && !vfOffered_) {
             vfOffered_ = true;
-            TCITEMW item{TCIF_TEXT};
-            item.pszText = const_cast<wchar_t*>(L"V/F Curve");
-            TabCtrl_InsertItem(tabs_, vfPage, &item);
+            addTab(vfPage, L"V/F Curve");
         }
         if (vf_ && j.contains("vfSaved")) vf_->profile(j["vfSaved"].get<int>());
         if (initial && !ready_) {
@@ -2928,7 +2936,7 @@ private:
         if (j.contains("identity")) {
             identity_ = j["identity"];
             SetWindowTextW(window_, (L"MechControl — " + w(state_.value("model", std::string{}))).c_str());
-            layoutPage(pages_[6]);
+            layoutPage(pages_[aboutPage]);
         }
         bool selection = old != state_.value("activeSlot", 0);
         if (selection) target_ = state_.value("activeSlot", 0);
@@ -2946,9 +2954,9 @@ private:
         if (j.contains("gpuLive")) live_ = j["gpuLive"];
         if (j.contains("gpuBudget")) gpuBudget_ = j["gpuBudget"];
         if (IsWindowVisible(window_)) {
-            int page = TabCtrl_GetCurSel(tabs_);
+            int page = shownPage();
             if (readPage >= 0 || readPage == -1 || initial || page == 1 || page == 2 || j.contains("gpuError") ||
-                (page == 6 && j.contains("gpuBudget")) || (page == 0 && advanced))
+                (page == aboutPage && j.contains("gpuBudget")) || ((page == 0 || page == displayPage) && advanced))
                 bindPage(page);
             else if (ready_ && page == 0 && j.contains("gpuLive"))
                 refreshPower(); // Live readings repaint the table; the editor keeps its values.
@@ -3037,7 +3045,7 @@ private:
         }
         if (texts == infoText_) return;
         std::swap(texts, infoText_);
-        auto window = pages_[6].window;
+        auto window = pages_[aboutPage].window;
         auto dc = GetDC(window);
         auto previous = SelectObject(dc, font_);
         bool fits = true;
@@ -3048,7 +3056,7 @@ private:
         SelectObject(dc, previous);
         ReleaseDC(window, dc);
         if (!fits)
-            layoutPage(pages_[6]);
+            layoutPage(pages_[aboutPage]);
         else
             for (int i = 0; i < 9; ++i)
                 if (texts[i] != infoText_[i]) InvalidateRect(window, &infoCells_[i], FALSE);
@@ -3171,21 +3179,22 @@ private:
         if (notice == updateNotice_) return;
         updateNotice_ = notice;
         SetWindowTextW(get(updateStatusId), notice.c_str());
-        if (font_) layoutPage(pages_[6]);
+        if (font_) layoutPage(pages_[aboutPage]);
     }
     void peripherals(const Json& j) {
         if (j.contains("battery")) peripheralState_.erase("batteryError");
-        if (j.contains("lightingIntent"))
-            for (auto key : {"logoError", "dimmingError"}) peripheralState_.erase(key);
+        if (j.contains("lightingIntent")) peripheralState_.erase("logoError");
+        if (j.contains("dimmingAvailable")) peripheralState_.erase("dimmingError");
         for (auto i = j.begin(); i != j.end(); ++i)
             if (i.key() != "ui") peripheralState_[i.key()] = i.value();
         if (j.contains("coolerAvailable")) coolerAvailable_ = j["coolerAvailable"].get<bool>();
         if (IsWindowVisible(window_)) {
-            int page = TabCtrl_GetCurSel(tabs_);
+            int page = shownPage();
             if ((page == 3 && (j.contains("battery") || j.contains("batteryError"))) ||
                 (page == 4 && j.contains("lightingIntent")) ||
                 (page == 5 && (j.contains("cooler") || j.contains("coolerAvailable"))))
                 bindPeripherals(page);
+            if (page == displayPage && j.contains("dimmingAvailable")) bindPage(page);
         }
     }
     // The Battery page's lines on the charge limit and on what the EC's charge-voltage routine keeps. The second
@@ -3237,6 +3246,41 @@ private:
         if (aged < 200) return text + L"High Capacity and Balanced charge it the same.";
         return text + L"all three modes charge it the same, to " +
                decimal(v.value("targetMv", 0) / 1000.0 / v.value("cells", 1), 2) + L" V per cell.";
+    }
+    // The Display page: Local Dimming, the G-SYNC key and Advanced Optimus (the box, and why it is unavailable or the
+    // last failure) and the EC backlight in the Dynamic display mode. Texts and sections that change relay it out.
+    void bindDisplay() {
+        const auto& p = peripheralState_;
+        if (p.contains("dimmingError"))
+            setStatus(L"Local dimming read failed independently: " + w(p["dimmingError"].get<std::string>()));
+        enable(dimmingId, p.value("dimmingAvailable", false) && !p.contains("dimmingError"));
+        if (p.contains("localDimming")) checked(dimmingId, p["localDimming"]);
+        auto advanced = state_.value("advanced", Json::object());
+        std::wstring key;
+        auto display = [&](const char* name, int id, std::wstring& text, bool& error) {
+            auto f = advanced.value(name, Json());
+            key += f.is_object() ? L"+" : L"-";
+            if (!f.is_object()) return;
+            bool available = f.value("available", false), on = f.value("enabled", false);
+            checked(id, on);
+            enable(id, available || on);
+            auto note = w(f.value("note", std::string{}));
+            error = !available || !note.empty();
+            text = !available      ? L"Unavailable: " + w(f.value("reason", std::string{})) + L"."
+                   : !note.empty() ? note + (note.ends_with(L".") ? L"" : L".")
+                                   : std::wstring();
+            key += text + L'\n';
+        };
+        display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
+        display("advancedOptimus", optimusId, optimusText_, optimusError_);
+        auto light = state_.value("backlight", Json());
+        backlightShown_ = light.is_object() && light.contains("percent");
+        if (backlightShown_) value(backlightId, std::clamp(light["percent"].get<int>(), 10, 100), 10, 100);
+        key += backlightShown_ ? L"+" : L"-";
+        if (key != displayKey_) {
+            displayKey_ = std::move(key);
+            layoutPage(pages_[displayPage]);
+        }
     }
     void bindPeripherals(int page) {
         const auto& j = peripheralState_;
@@ -3323,11 +3367,6 @@ private:
             }
             if (j.contains("logoError"))
                 setStatus(L"Logo read failed independently: " + w(j["logoError"].get<std::string>()));
-            if (j.contains("dimmingError"))
-                setStatus(L"Local dimming read failed independently: " + w(j["dimmingError"].get<std::string>()));
-            if (j.contains("dimmingAvailable"))
-                enable(dimmingId, j["dimmingAvailable"].get<bool>() && !j.contains("dimmingError"));
-            if (j.contains("localDimming")) checked(dimmingId, j["localDimming"]);
         }
         if (page == 5) {
             std::wstring status = j.contains("coolerAvailable") && !coolerAvailable_
@@ -3429,8 +3468,8 @@ private:
             monitor_ = std::move(monitor);
             updateBar();
         }
-        if (TabCtrl_GetCurSel(tabs_) == 6) refreshInfo();
-        if (TabCtrl_GetCurSel(tabs_) == 1)
+        if (shownPage() == aboutPage) refreshInfo();
+        if (shownPage() == 1)
             for (auto [id, temp] : {std::pair(cpuChartId, s.cpu_temp), std::pair(debugCpuId, s.cpu_temp),
                                     std::pair(gpuChartId, s.gpu_temp), std::pair(debugGpuId, s.gpu_temp)})
                 if (IsWindowVisible(get(id))) SendMessageW(get(id), chartTemperatureMessage, temp ? *temp + 1 : 0, 0);
@@ -3641,7 +3680,7 @@ private:
         MessageBeep(MB_ICONHAND);
         if (state_.at("protection").get<ProtectionSettings>().show_window) {
             show();
-            TabCtrl_SetCurSel(tabs_, 2);
+            showPage(2);
             selectPage();
         }
         if (alert_) return;
@@ -3666,7 +3705,7 @@ private:
         SetForegroundWindow(window_);
         if (worker_) {
             worker_->request(Visibility{true});
-            worker_->request(UiPage{TabCtrl_GetCurSel(tabs_)});
+            worker_->request(UiPage{shownPage()});
         }
     }
     void menu() {
@@ -3741,7 +3780,7 @@ private:
             break;
         case WM_SHOWWINDOW:
             if (worker_) worker_->request(Visibility{wp != 0});
-            if (wp && ready_) bindPage(TabCtrl_GetCurSel(tabs_));
+            if (wp && ready_) bindPage(shownPage());
             break;
         case WM_SIZE:
             if (wp == SIZE_MINIMIZED)
@@ -3797,17 +3836,16 @@ private:
                 openUnelevated(update::releasePage);
             if (n->idFrom == advancedId && (n->code == NM_CLICK || n->code == NM_RETURN)) {
                 advanced_ = !advanced_;
-                SetWindowTextW(get(advancedId),
-                               advanced_ ? L"<a>Hide advanced controls</a>" : L"<a>Show advanced controls</a>");
+                SetWindowTextW(get(advancedId), advanced_ ? L"<a>Hide</a>" : L"<a>Show</a>");
                 refreshPower();
             }
             return 0;
         }
         case WM_MOUSEWHEEL:
-            if (TabCtrl_GetCurSel(tabs_) == vfPage)
+            if (shownPage() == vfPage)
                 SendMessageW(vf_->window(), message, wp, lp);
             else
-                scroll(pages_[TabCtrl_GetCurSel(tabs_)].window, message, wp);
+                scroll(pages_[shownPage()].window, message, wp);
             return 0;
         case WM_HSCROLL:
             if (!updating_ && lp) {
@@ -3858,7 +3896,7 @@ private:
                 show();
             else if (LOWORD(lp) == NIN_BALLOONUSERCLICK && updateBalloon_) {
                 show();
-                TabCtrl_SetCurSel(tabs_, 6);
+                showPage(aboutPage);
                 selectPage();
             }
             return 0;
@@ -3922,7 +3960,7 @@ private:
     std::wstring cpuNote_, cpuPreset_, powerHint_, liveReason_, powerKey_, dlppcTip_, bypassText_, voltageText_;
     bool bypassError_ = false; // The bypass status reports a failure to clear.
     // The G-SYNC key and Advanced Optimus: why each is unavailable or its last failure.
-    std::wstring gsyncText_, optimusText_;
+    std::wstring gsyncText_, optimusText_, displayKey_;
     bool gsyncError_ = false, optimusError_ = false, backlightShown_ = false;
     bool advanced_ = false;
     std::map<int, Support> support_;

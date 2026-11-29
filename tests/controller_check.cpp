@@ -1666,7 +1666,7 @@ void advanced_optimus(const std::filesystem::path& root) {
     c.tick(GetTickCount64() + 7000);
     check(s.memory[dpmf] == 4 && s.memory_writes.size() == 1 && off.platform->restarts == 0,
           "after a resume that reset the byte it is set again, without a GPU restart");
-    check(c.presentation(true, false, 0)["backlight"]["percent"] == 100 && c.execute(BacklightApply{50}).code == 0 &&
+    check(c.presentation(true, false, 7)["backlight"]["percent"] == 100 && c.execute(BacklightApply{50}).code == 0 &&
               off.platform->level == 400 && off.platform->source == 2 && c.execute(BacklightApply{5}).code == 1 &&
               off.platform->level == 400,
           "in the Dynamic display mode the backlight slider shows and sets the EC level, never below 10%");
@@ -1679,11 +1679,11 @@ void advanced_optimus(const std::filesystem::path& root) {
     check(c.execute(GpuUnlock{false}).code == 1 && off.gpu->enabled && off.gpu->restarts == 0,
           "after a check box change the GPU unlock refuses its GPU restart until Windows restarts");
     off.platform->on_nvidia = false;
-    check(c.presentation(true, false, 0)["backlight"]["percent"] == 50 && c.execute(BacklightApply{60}).code == 0 &&
+    check(c.presentation(true, false, 7)["backlight"]["percent"] == 50 && c.execute(BacklightApply{60}).code == 0 &&
               off.platform->level == 480,
           "the backlight slider also works with Intel on the panel");
     s.memory[dpmf] = 3;
-    check(c.presentation(true, false, 0)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
+    check(c.presentation(true, false, 7)["backlight"].is_null() && c.execute(BacklightApply{50}).code == 1,
           "outside the Dynamic display mode there is no backlight slider");
 
     auto on = run("optimus-start", both, [&](State& st) { memory(st, 3); });
@@ -1720,7 +1720,7 @@ void advanced_optimus(const std::filesystem::path& root) {
     auto dynamic = run(
         "optimus-dynamic", nullptr, [&](State& st) { memory(st, 4); },
         [](optimus_fixture::Platform& p, GpuFixture&) { p.on_nvidia = true; });
-    check(dynamic.rig->controller->presentation(true, false, 0)["backlight"]["percent"] == 100,
+    check(dynamic.rig->controller->presentation(true, false, 7)["backlight"]["percent"] == 100,
           "the backlight slider follows the display mode and the panel, not the check boxes");
 
     auto strange = run("optimus-mode", both, [&](State& st) { memory(st, 2); });
