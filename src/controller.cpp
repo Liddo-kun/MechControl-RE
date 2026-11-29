@@ -322,7 +322,7 @@ void Controller::log_cpu(const std::vector<EcWrite>& w) { // PL1, PL2, PL4, temp
                 (direct ? std::string("absolute") : "offset, tjMax=" + std::to_string(p.tj_max())) + ")");
 }
 void Controller::dimming(bool value) {
-    if (!peripheral_hardware_) throw std::runtime_error("Local dimming hardware unavailable");
+    if (!peripheral_hardware_ || panel_oled_) throw std::runtime_error("Local dimming hardware unavailable");
     int epoch = epoch_;
     writes_started_ = true;
     run_blocking_([&] { set_local_dimming(value); });
@@ -561,8 +561,12 @@ std::vector<std::string> Controller::start() {
                         ? "[Voltage offset] BIOS request " + std::to_string(-voltage_.millivolts) +
                               " mV, range 0 to -" + std::to_string(voltage_.max) + " mV"
                         : "[Voltage offset] Not offered: " + voltage_.unavailable);
-        run_blocking_([&] { dimming_available_ = local_dimming_available(); });
-        diagnostic_(std::string("Local dimming WMI ") + (dimming_available_ ? "available" : "unavailable"));
+        // Local dimming drives a Mini-LED panel's zones, so a panel whose EDID says OLED gets none.
+        run_blocking_([&] { panel_oled_ = optimus::oled(optimus::read_panel_edid()); });
+        if (!panel_oled_) run_blocking_([&] { dimming_available_ = local_dimming_available(); });
+        diagnostic_(panel_oled_
+                        ? std::string("Local dimming not offered: the panel's EDID says OLED")
+                        : std::string("Local dimming WMI ") + (dimming_available_ ? "available" : "unavailable"));
         if (session_.hardware.liquid_cooling())
             cooler_ = std::make_unique<Cooler>(store_, diagnostic_, Cooler::Resolver{}, cooler_delivery_);
         diagnostic_(cooler_ ? "Liquid cooler support enabled (0x7A4 bit 7 set)"
@@ -711,7 +715,7 @@ void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan
         cooler_flag(profile.liquid_cooler_connected);
     // Peripheral failures are independent and log-only, as in the source.
     if (lighting_) lighting_->apply(*profile.lighting);
-    if (peripheral_hardware_) try {
+    if (peripheral_hardware_ && !panel_oled_) try {
             dimming(profile.lighting->local_dimming);
         } catch (const std::exception& e) {
             diagnostic_(std::string("Slot local dimming failed: ") + e.what());
@@ -1162,7 +1166,7 @@ UserProfile Controller::capture(int slot) {
         if (!profile.lighting) profile.lighting = LightingSettings{};
         lighting_->capture(*profile.lighting);
     }
-    if (peripheral_hardware_) {
+    if (peripheral_hardware_ && !panel_oled_) {
         if (!dimming_available_) run_blocking_([&] { dimming_available_ = local_dimming_available(); });
         if (dimming_available_) try {
                 if (!profile.lighting) profile.lighting = LightingSettings{};
@@ -1686,7 +1690,7 @@ ControlResult Controller::run(const PeripheralRead& c) {
                 j["logoError"] = e.what();
             }
     }
-    if (peripheral_hardware_ && !dimming_available_)
+    if (peripheral_hardware_ && !panel_oled_ && !dimming_available_)
         run_blocking_([&] { dimming_available_ = local_dimming_available(); });
     j["dimmingAvailable"] = dimming_available_;
     if (dimming_available_) try {

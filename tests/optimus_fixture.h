@@ -41,8 +41,9 @@ inline mech::optimus::Tables tables(bool switching = true, bool memory = true, u
     return t;
 }
 // A synthetic EDID (not a real panel's): a base block, a CTA-861 block with a colorimetry block, and a DisplayID 2.0
-// block holding a timing block before the Adaptive-Sync block (48-300 Hz) when adaptive.
-inline Bytes edid(bool adaptive = true) {
+// block holding a timing block before the Adaptive-Sync block (48-300 Hz) when adaptive, then a Display Parameters
+// block whose display technology is technology (1 LCD, 2 OLED).
+inline Bytes edid(bool adaptive = true, uint8_t technology = 1) {
     Bytes e(384, 0);
     std::copy_n("\x00\xFF\xFF\xFF\xFF\xFF\xFF\x00", 8, e.begin());
     e[126] = 2;
@@ -51,6 +52,9 @@ inline Bytes edid(bool adaptive = true) {
     auto id = e.begin() + 256;
     Bytes blocks{0x22, 0x00, 0x04, 1, 2, 3, 4};
     if (adaptive) blocks.insert(blocks.end(), {0x2B, 0x00, 0x06, 0x27, 0x00, 0x30, 0x2B, 0x01, 0x00});
+    blocks.insert(blocks.end(), {0x21, 0x00, 29});
+    blocks.resize(blocks.size() + 29);
+    blocks[blocks.size() - 2] = uint8_t(technology << 4 | 3); // 10 bpc
     id[0] = 0x70;
     id[1] = 0x20;
     id[2] = uint8_t(blocks.size());

@@ -288,6 +288,16 @@ bool adaptive_sync(std::span<const uint8_t> edid) {
     }
     return false;
 }
+bool oled(std::span<const uint8_t> edid) {
+    for (size_t at = 128; at + 128 <= edid.size(); at += 128) {
+        auto x = edid.subspan(at, 128);
+        if (x[0] != 0x70 || x[1] < 0x20) continue;
+        size_t end = std::min<size_t>(5 + x[2], 127);
+        for (size_t i = 5; i + 3 <= end && x[i]; i += 3 + x[i + 2])
+            if (x[i] == 0x21 && x[i + 2] >= 29 && i + 3 + x[i + 2] <= end) return (x[i + 3 + 27] >> 4 & 7) == 2;
+    }
+    return false;
+}
 
 namespace {
 using namespace wmi;
@@ -362,43 +372,7 @@ public:
         return a ? parse_pci(a->hardware) : std::nullopt;
     }
     std::optional<Panel> panel() override { return internal_panel(); }
-    // From the monitor device's registry key, which Windows fills from the panel; the display configuration names
-    // the device of each target. After a live switch the NVIDIA driver reports the panel as external DisplayPort, so
-    // targets with the panel's EDID IDs count too. The longest copy wins: Windows also keeps a base block alone (128
-    // bytes, without the extension blocks that declare adaptive sync) for the panel.
-    Bytes panel_edid() override {
-        auto ids = panel();
-        Bytes best;
-        for (auto& p : display_paths(QDC_ALL_PATHS)) {
-            if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
-            DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
-            name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
-            name.header.size = sizeof name;
-            name.header.adapterId = p.targetInfo.adapterId;
-            name.header.id = p.targetInfo.id;
-            if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || !name.monitorDevicePath[0]) continue;
-            wchar_t instance[MAX_DEVICE_ID_LEN]{};
-            ULONG size = sizeof instance;
-            DEVPROPTYPE type = 0;
-            DEVINST node = 0;
-            HKEY key = nullptr;
-            if (CM_Get_Device_Interface_PropertyW(name.monitorDevicePath, &DEVPKEY_Device_InstanceId, &type,
-                                                  reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS ||
-                CM_Locate_DevNodeW(&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS ||
-                CM_Open_DevNode_Key(node, KEY_READ, 0, RegDisposition_OpenExisting, &key, CM_REGISTRY_HARDWARE) !=
-                    CR_SUCCESS)
-                continue;
-            Bytes edid(4096);
-            DWORD length = DWORD(edid.size()), kind = 0;
-            auto read = RegQueryValueExW(key, L"EDID", nullptr, &kind, edid.data(), &length);
-            RegCloseKey(key);
-            if (read == ERROR_SUCCESS && kind == REG_BINARY && length >= 128 && length > best.size()) {
-                edid.resize(length);
-                best = std::move(edid);
-            }
-        }
-        return best;
-    }
+    Bytes panel_edid() override { return read_panel_edid(); }
     std::optional<bool> panel_on_nvidia() override {
         auto a = panel_adapter();
         return a ? std::optional(a->nvidia()) : std::nullopt;
@@ -563,6 +537,43 @@ private:
 };
 }
 std::unique_ptr<Platform> windows_platform() { return std::make_unique<Windows>(); }
+// From the monitor device's registry key, which Windows fills from the panel; the display configuration names
+// the device of each target. After a live switch the NVIDIA driver reports the panel as external DisplayPort, so
+// targets with the panel's EDID IDs count too. The longest copy wins: Windows also keeps a base block alone (128
+// bytes, without the extension blocks that declare adaptive sync) for the panel.
+Bytes read_panel_edid() {
+    auto ids = internal_panel();
+    Bytes best;
+    for (auto& p : display_paths(QDC_ALL_PATHS)) {
+        if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
+        DISPLAYCONFIG_TARGET_DEVICE_NAME name{};
+        name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+        name.header.size = sizeof name;
+        name.header.adapterId = p.targetInfo.adapterId;
+        name.header.id = p.targetInfo.id;
+        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS || !name.monitorDevicePath[0]) continue;
+        wchar_t instance[MAX_DEVICE_ID_LEN]{};
+        ULONG size = sizeof instance;
+        DEVPROPTYPE type = 0;
+        DEVINST node = 0;
+        HKEY key = nullptr;
+        if (CM_Get_Device_Interface_PropertyW(name.monitorDevicePath, &DEVPKEY_Device_InstanceId, &type,
+                                              reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS ||
+            CM_Locate_DevNodeW(&node, instance, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS ||
+            CM_Open_DevNode_Key(node, KEY_READ, 0, RegDisposition_OpenExisting, &key, CM_REGISTRY_HARDWARE) !=
+                CR_SUCCESS)
+            continue;
+        Bytes edid(4096);
+        DWORD length = DWORD(edid.size()), kind = 0;
+        auto read = RegQueryValueExW(key, L"EDID", nullptr, &kind, edid.data(), &length);
+        RegCloseKey(key);
+        if (read == ERROR_SUCCESS && kind == REG_BINARY && length >= 128 && length > best.size()) {
+            edid.resize(length);
+            best = std::move(edid);
+        }
+    }
+    return best;
+}
 // The NVIDIA driver reports the panel as external DisplayPort when it drives it after a live switch, so the active
 // display is matched by the internal panel's EDID IDs, not by its connection type.
 std::optional<PanelAdapter> panel_adapter() {
@@ -647,7 +658,7 @@ config::Json diagnostic(EcTransport& ec, Platform& p) {
     });
     reading("panelEdid", [&] {
         auto edid = p.panel_edid();
-        return Json{{"bytes", edid.size()}, {"adaptiveSync", adaptive_sync(edid)}};
+        return Json{{"bytes", edid.size()}, {"adaptiveSync", adaptive_sync(edid)}, {"oled", oled(edid)}};
     });
     reading("gsyncReason", [&] { return Json(gsync_reason(p)); });
     reading("panelOnNvidia", [&] { return config::nullable(p.panel_on_nvidia()); });

@@ -498,6 +498,7 @@ private:
     ULONGLONG battery_at_ = 0, budget_at_ = 0;
     std::optional<config::Json> battery_sample_;
     bool peripheral_hardware_ = true, dimming_available_ = false;
+    bool panel_oled_ = false; // The internal panel's EDID says OLED: no local dimming.
     std::unique_ptr<ThermalProtection> thermal_;
     config::FanSettings fan_intent_;
     std::optional<config::UserProfile> saved_profile_;

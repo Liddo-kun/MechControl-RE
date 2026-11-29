@@ -238,7 +238,9 @@ into a slot, or restored after the idle timer or sleep. A per-key ITE 8291 keybo
 (`048D:CE00` revision 0.03) is one zone too: every key gets the zone's color. A light bar
 that EC support byte 1 reports and no HID controller has is written through the EC as well;
 the EC forgets it at shutdown and EC init starts its rainbow animation, so the saved intent
-is written again at startup and after a re-initialization. Queue
+is written again at startup and after a re-initialization. Local dimming is not offered, read
+or written where the internal panel's EDID names it OLED (DisplayID 2.x Display Parameters
+block); no other check tells a Mini-LED panel apart. Queue
 acceptance is not completed cooler Apply or saved state. Unlocked GPU power writes
 qualify and maintain the live F7 laptop budget, which can fall below the VBIOS
 maximum when Dynamic Boost is off. Independent usable GPU features survive

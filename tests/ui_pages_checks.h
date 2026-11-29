@@ -156,6 +156,12 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     wait([&] { return state_.value("readPage", -3) == displayPage; });
     check(IsWindowVisible(get(dimmingId)) && !IsWindowVisible(get(gsyncId)) && !IsWindowVisible(get(optimusId)),
           "the Display tab shows Local Dimming, and no G-SYNC or Advanced Optimus box where neither is offered");
+    // As the controller presents a panel whose EDID says OLED.
+    presentation(Json{{"localDimmingOffered", false}}, false);
+    bindPage(displayPage);
+    check(!IsWindowVisible(get(dimmingId)), "an OLED panel gets no Local Dimming box");
+    presentation(Json{{"localDimmingOffered", true}}, false);
+    bindPage(displayPage);
     // A panel with adaptive sync on a board without the display switch: the G-SYNC box alone.
     offered["gsyncKey"] = {{"available", true}, {"reason", ""}, {"enabled", false}, {"note", ""}};
     presentation(Json{{"advanced", offered}}, false);

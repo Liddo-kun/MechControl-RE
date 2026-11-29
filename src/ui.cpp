@@ -687,7 +687,7 @@ private:
         const wchar_t* names[]{L"Power",         L"Fan Control", L"Thermal Failsafe", L"Battery", L"Lighting",
                                L"Liquid Cooler", L"About",       L"Display"};
         for (int i = 0; i < pageCount; ++i) {
-            addTab(i, names[i]);
+            if (i != displayPage) addTab(i, names[i]); // The Display tab waits for its content.
             pages_[i].window = CreateWindowExW(WS_EX_CONTROLPARENT, panelClass, L"",
                                                WS_CHILD | WS_VSCROLL | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0,
                                                window_, nullptr, instance_, nullptr);
@@ -1382,8 +1382,8 @@ private:
         s.y += s.button;
         if (s.place) swatches_ = swatches;
     }
-    // Local Dimming, then the G-SYNC key and Advanced Optimus, each only where its check passed or while its setting
-    // is on, so that it can be turned off. The backlight slider shows in the Dynamic display mode.
+    // Local Dimming except on an OLED panel, then the G-SYNC key and Advanced Optimus, each only where its check passed
+    // or while its setting is on, so that it can be turned off. The backlight slider shows in the Dynamic display mode.
     void layoutDisplay(Sections& s) {
         int noteLeft = s.left + ref(3) + s.pad,
             wrap = std::max(ref(60), std::min(ref(600) - 2 * s.pad, s.end - noteLeft - s.pad));
@@ -1391,9 +1391,9 @@ private:
             if (!t.empty()) s.y = s.paragraph(t, noteLeft, s.y + ref(2), noteLeft + wrap, color, font ? font : font_);
         };
         auto muted = palette().muted;
-        s.open(L"Local Dimming (Mini-LED)");
-        s.check(dimmingId, true, font_);
-        s.close();
+        if (dimmingOffered_) s.open(L"Local Dimming (Mini-LED)");
+        s.check(dimmingId, dimmingOffered_, font_);
+        if (dimmingOffered_) s.close();
         auto advanced = state_.value("advanced", Json::object());
         bool gsync = advanced.value("gsyncKey", Json()).is_object(),
              optimus = advanced.value("advancedOptimus", Json()).is_object();
@@ -2913,6 +2913,14 @@ private:
             vfOffered_ = true;
             addTab(vfPage, L"V/F Curve");
         }
+        // The Display tab once it has a box: local dimming, which an OLED panel does not get, or an NVIDIA unlock.
+        if (j.contains("localDimmingOffered")) dimmingOffered_ = j["localDimmingOffered"].get<bool>();
+        auto unlocks = state_.value("advanced", Json::object());
+        if (!displayOffered_ && (dimmingOffered_ || unlocks.value("gsyncKey", Json()).is_object() ||
+                                 unlocks.value("advancedOptimus", Json()).is_object())) {
+            displayOffered_ = true;
+            addTab(displayPage, L"Display");
+        }
         if (vf_ && j.contains("vfSaved")) vf_->profile(j["vfSaved"].get<int>());
         if (initial && !ready_) {
             ready_ = true;
@@ -3256,7 +3264,7 @@ private:
         enable(dimmingId, p.value("dimmingAvailable", false) && !p.contains("dimmingError"));
         if (p.contains("localDimming")) checked(dimmingId, p["localDimming"]);
         auto advanced = state_.value("advanced", Json::object());
-        std::wstring key;
+        std::wstring key = dimmingOffered_ ? L"+" : L"-";
         auto display = [&](const char* name, int id, std::wstring& text, bool& error) {
             auto f = advanced.value(name, Json());
             key += f.is_object() ? L"+" : L"-";
@@ -4011,6 +4019,7 @@ private:
     // The V/F Curve tab (vfPage): offered on an NVIDIA GPU, made the first time it is shown.
     std::unique_ptr<VfTab> vf_;
     bool vfOffered_ = false, vfNoticed_ = false, vfWarned_ = false, statusNotice_ = false;
+    bool dimmingOffered_ = false, displayOffered_ = false;
 };
 #ifdef MECHCONTROL_PAGE_CHECK
 #include "../tests/ui_pages_checks.h"

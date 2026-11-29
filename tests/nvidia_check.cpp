@@ -75,6 +75,11 @@ void advanced_optimus() {
     check(o::adaptive_sync(e) && o::adaptive_sync(freesync) && !o::adaptive_sync(optimus_fixture::edid(false)) &&
               !o::adaptive_sync(Bytes(e.begin(), e.begin() + 128)) && !o::adaptive_sync(overrun),
           "adaptive sync is a DisplayID Adaptive-Sync block or AMD's vendor block, not a base block alone");
+    auto cut_params = optimus_fixture::edid(true, 2);
+    cut_params[256 + 2] -= 1; // the section ends a byte before the Display Parameters block does
+    check(o::oled(optimus_fixture::edid(true, 2)) && !o::oled(e) && !o::oled(optimus_fixture::edid(false, 0)) &&
+              !o::oled(Bytes(e.begin(), e.begin() + 128)) && !o::oled(cut_params),
+          "OLED is the DisplayID Display Parameters block's technology, not LCD, unset or a cut-off block");
 }
 
 // Structural ROM from the source BiosFixture, not an OEM image.

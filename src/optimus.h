@@ -62,6 +62,11 @@ std::string hex4(uint16_t);          // "0D5A"
 // it) or a CTA-861 vendor block with AMD's OUI 00001A (FreeSync). A range-limits descriptor alone is not taken as one,
 // because fixed-rate panels carry it too.
 bool adaptive_sync(std::span<const uint8_t> edid);
+// Whether an EDID says the screen is OLED: the display technology in a DisplayID 2.x Display Parameters block (tag
+// 0x21, payload byte 27, bits 6:4 = 2). An EDID that does not say, or says LCD, is not OLED.
+bool oled(std::span<const uint8_t> edid);
+// The internal panel's EDID as Windows keeps it; empty if unread. Platform::panel_edid returns the same.
+Bytes read_panel_edid();
 
 // The Windows side, injected by the checks.
 class Platform {
