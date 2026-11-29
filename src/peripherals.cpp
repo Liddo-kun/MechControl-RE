@@ -209,11 +209,10 @@ bool Lighting::open_device() {
          " bar=" + std::to_string(available(2)) + " logo=" + std::to_string(available(3)));
     return std::any_of(handles_.begin(), handles_.end(), [](auto& h) { return bool(h); });
 }
-// Support byte 2 reports the keyboard in bit 2 and lets the host set its color with bit 5; without that the EC
-// turns the backlight off again (re/register_reference.md 6.1). Startup validation has checked the color
-// registers' range.
+// Support byte 2 reports the keyboard in bit 2 (re/register_reference.md 6.1). Startup validation has checked the
+// color registers' range.
 bool Lighting::keyboard_on_ec() const {
-    return (session_.hardware.at(ec_keyboard::support).value_or(0) & 0x24) == 0x24 && session_.validation.lighting() &&
+    return (session_.hardware.at(ec_keyboard::support).value_or(0) & 4) && session_.validation.lighting() &&
            !handles_[0];
 }
 // The EC keeps what it is given, so there is nothing separate to flash.
@@ -221,6 +220,13 @@ void Lighting::write_ec_keyboard(const Zone& v) {
     auto k = ec_keyboard_state(v);
     std::vector<EcWrite> writes;
     if (k.level) {
+        // China mode lets the host set the color. The EC turns it on at the first Fn backlight key after boot, so
+        // until then it is set the same way: both bits, each alone.
+        if (!(session_.transport().read(ec_keyboard::support) & 0x20)) {
+            writes.push_back({ec_keyboard::support, 0x20, 0x20});
+            writes.push_back({ec_keyboard::china_mode, 0x40, 0x40});
+            log_("Keyboard backlight: turning on China mode, which lets the host set the color");
+        }
         for (int i = 0; i < 3; ++i) writes.push_back({ec_keyboard::color + i, k.color[i]});
         // Bit 5 alone: the register's other bits are one-shot requests for other things.
         writes.push_back({ec_keyboard::apply, 0x20, 0x20});
