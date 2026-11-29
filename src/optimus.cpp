@@ -447,6 +447,25 @@ public:
         if (!a) throw std::runtime_error("No NVIDIA display adapter to restart");
         nv::restart_device(a->instance);
     }
+    std::optional<bool> stop_display_service() override {
+        Service service(SERVICE_STOP | SERVICE_QUERY_STATUS);
+        SERVICE_STATUS status{};
+        if (!service.handle || !QueryServiceStatus(service.handle, &status) ||
+            status.dwCurrentState != SERVICE_RUNNING || !ControlService(service.handle, SERVICE_CONTROL_STOP, &status))
+            return {};
+        for (int i = 0; i < 100 && status.dwCurrentState != SERVICE_STOPPED; ++i) {
+            Sleep(100);
+            if (!QueryServiceStatus(service.handle, &status)) break;
+        }
+        return status.dwCurrentState == SERVICE_STOPPED;
+    }
+    void start_display_service() override {
+        Service service(SERVICE_START);
+        if (!service.handle ||
+            (!StartServiceW(service.handle, 0, nullptr) && GetLastError() != ERROR_SERVICE_ALREADY_RUNNING))
+            throw std::runtime_error("NVIDIA's display service did not start again (error " +
+                                     std::to_string(GetLastError()) + ")");
+    }
     std::optional<int> brightness() override {
         try {
             Com com;
@@ -475,6 +494,16 @@ public:
     }
 
 private:
+    struct Service {
+        SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), handle = nullptr;
+        explicit Service(DWORD access) {
+            if (manager) handle = OpenServiceW(manager, L"NVDisplay.ContainerLocalSystem", access);
+        }
+        ~Service() {
+            if (handle) CloseServiceHandle(handle);
+            if (manager) CloseServiceHandle(manager);
+        }
+    };
     static void walk(HKEY key, Tables& out) {
         for (DWORD i = 0;; ++i) {
             wchar_t name[256];

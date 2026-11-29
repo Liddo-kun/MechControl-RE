@@ -1317,6 +1317,15 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
                 diagnostic_(std::string("[Advanced Optimus] After resume: ") + ex.what());
             }
     }
+    if (display_service_at_ && now >= display_service_at_) {
+        display_service_at_ = 0;
+        try {
+            optimus_platform_->start_display_service();
+            diagnostic_("[Display] NVIDIA display service started again");
+        } catch (const std::exception& ex) {
+            diagnostic_(std::string("[Display] ") + ex.what());
+        }
+    }
     if (gpu_check_at_ && now >= gpu_check_at_) {
         gpu_check_at_ = 0;
         try {

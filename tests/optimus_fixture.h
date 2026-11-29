@@ -81,7 +81,21 @@ struct Platform : mech::optimus::Platform {
         ++key_writes;
         stored = b;
     }
-    void restart_gpu() override { ++restarts; }
+    bool service = true; // NVIDIA's display service running
+    int restarts_with_service = 0, service_starts = 0;
+    void restart_gpu() override {
+        ++restarts;
+        restarts_with_service += service;
+    }
+    std::optional<bool> stop_display_service() override {
+        if (!service) return {};
+        service = false;
+        return true;
+    }
+    void start_display_service() override {
+        ++service_starts;
+        service = true;
+    }
     std::optional<int> brightness() override { return level; }
     void set_brightness(int value) override {
         level = value / 4 * 4;

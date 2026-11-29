@@ -215,7 +215,10 @@ The driver reads all of this only when it starts. A GPU restart while Windows ru
 black, so the check boxes only write the registry for the next Windows start, after a change that
 wrote something `configure_gpu` refuses the NVIDIA limits' GPU restart until then, and the resume
 path only rewrites the byte. Startup restarts the GPU through `nv::restart_device` once when it changed the
-key, entry or byte, and the delayed GPU check restores what that resets. After a live switch
+key, entry or byte, and the delayed GPU check restores what that resets. NVIDIA's display service
+(`NVDisplay.ContainerLocalSystem`), which carries out the driver's saved display mode, is stopped before
+that restart and started again from `tick` 10 s later: running through the restart, it has broken the
+switch that follows. After a live switch
 the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
 DPMF reads 4, Windows' brightness control does nothing on either GPU, and the Power tab shows a
 backlight slider that calls the BIOS's `NvWmiBrightness` methods (EC level `BLLV`, then source EC,

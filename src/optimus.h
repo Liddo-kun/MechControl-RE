@@ -79,6 +79,10 @@ public:
     virtual Bytes key() = 0;                // RMemNBSItable; empty when absent
     virtual void set_key(const Bytes&) = 0; // Empty deletes the value
     virtual void restart_gpu() = 0;
+    // NVIDIA's display service (NVDisplay.ContainerLocalSystem). Stop: empty when it was not running or is not
+    // installed; else whether it stopped within 10 s.
+    virtual std::optional<bool> stop_display_service() = 0;
+    virtual void start_display_service() = 0;
     // The BIOS's EC backlight method (WMI class NvWmiBrightness, ACPI AWMI.WMAA in the switching table). Level is
     // the EC's BLLV times 4, 0-800. Source 2 hands the backlight to the EC (BLSC).
     virtual std::optional<int> brightness() = 0; // Empty when the method is not there

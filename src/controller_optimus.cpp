@@ -161,10 +161,19 @@ bool Controller::optimus_byte(std::string& log) {
     log += " display-mode byte already 4;";
     return false;
 }
-// The driver reads the key and the byte only when it starts.
+// The driver reads the key and the byte only when it starts. NVIDIA's display service carries out the saved display
+// mode once the driver is back; running through the restart, it broke that switch in about 1 start in 3 (back to the
+// integrated GPU, sometimes a black screen), and started after it, 15 of 15 were clean (re/advanced-optimus/docs/
+// findings.md, 2026-11-28). So it is stopped first and tick starts it again 10 s later.
 void Controller::optimus_restart(const std::string& log) {
-    diagnostic_(log + " restarting the GPU");
     if (gpu_driver_uncertain_) throw std::runtime_error(nvidia_error_);
+    auto service = optimus_platform_->stop_display_service();
+    if (service) display_service_at_ = GetTickCount64() + 10000;
+    diagnostic_(log +
+                (!service   ? ""
+                 : *service ? " NVIDIA display service stopped;"
+                            : " NVIDIA display service still stopping after 10 s;") +
+                " restarting the GPU");
     try {
         nvidia_work([&] {
             optimus_platform_->restart_gpu();

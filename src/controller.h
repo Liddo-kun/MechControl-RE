@@ -471,10 +471,11 @@ private:
     std::string gsync_panel_;    // The panel's EDID IDs, "E509:0D5A"
     bool firmware_read_ = false; // This run read the panel's firmware word
     std::string optimus_reason_ = "no NVIDIA GPU found", optimus_note_;
-    bool optimus_dgpu_ = false;    // The BIOS's dGPU-only mode, where it does not load the display switch table
-    uint32_t dpmf_ = 0;            // The display-mode byte's address where Advanced Optimus is offered.
-    uint16_t gpu_device_ = 0;      // The NVIDIA GPU's PCI device ID, which the BIOS keeps before that byte.
-    ULONGLONG optimus_at_ = 0;     // The display-mode check after a resume.
+    bool optimus_dgpu_ = false;        // The BIOS's dGPU-only mode, where it does not load the display switch table
+    uint32_t dpmf_ = 0;                // The display-mode byte's address where Advanced Optimus is offered.
+    uint16_t gpu_device_ = 0;          // The NVIDIA GPU's PCI device ID, which the BIOS keeps before that byte.
+    ULONGLONG optimus_at_ = 0;         // The display-mode check after a resume.
+    ULONGLONG display_service_at_ = 0; // NVIDIA's display service is started again, after the startup GPU restart.
     bool display_pending_ = false; // A check box changed the key or entry; no live GPU restart until Windows restarts.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.
     EcSession& session_;

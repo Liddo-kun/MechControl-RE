@@ -1689,14 +1689,23 @@ void advanced_optimus(const std::filesystem::path& root) {
     auto on = run("optimus-start", both, [&](State& st) { memory(st, 3); });
     check(on.rig->state->memory[dpmf] == 4 && on.platform->stored == expected && on.platform->restarts == 1,
           "with both on, startup writes the key and the byte and restarts the GPU once");
+    check(on.platform->restarts_with_service == 0 && !on.platform->service,
+          "NVIDIA's display service is stopped before the GPU restart");
+    on.rig->controller->tick(GetTickCount64() + 5000);
+    check(on.platform->service_starts == 0, "5 s later the display service is still stopped");
+    on.rig->controller->tick(GetTickCount64() + 11000);
+    on.rig->controller->tick(GetTickCount64() + 12000);
+    check(on.platform->service_starts == 1 && on.platform->service,
+          "10 s after the GPU restart the display service is started again, once");
     auto again = run(
         "optimus-start", both, [&](State& st) { memory(st, 4); },
         [&](optimus_fixture::Platform& p, GpuFixture& g) {
             p.stored = expected;
             g.entry = true;
         });
-    check(again.rig->state->memory_writes.empty() && again.platform->key_writes == 0 && again.platform->restarts == 0,
-          "a second start of the app in the same Windows session changes nothing");
+    check(again.rig->state->memory_writes.empty() && again.platform->key_writes == 0 && again.platform->restarts == 0 &&
+              again.platform->service,
+          "a second start of the app in the same Windows session changes nothing and leaves the display service alone");
     // Advanced Optimus alone without the display entry (a driver install dropped it): the entry alone restarts the GPU.
     auto entry = run("optimus-entry", Json{{"advancedOptimus", true}}, [&](State& st) { memory(st, 4); });
     check(entry.gpu->entry && entry.platform->key_writes == 0 && entry.platform->restarts == 1,
