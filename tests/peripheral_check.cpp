@@ -532,9 +532,9 @@ void live(const std::filesystem::path& root) {
         check(worker.request(LightingApply{3, logo}).get().code == 0,
               "real logo same-state HID plus guarded EC sequence");
     }
-    if (before["dimmingAvailable"] == true)
+    if (before.contains("localDimming")) // Only what this run set; the panel's line cannot be read.
         check(worker.request(DimmingApply{before["localDimming"].get<bool>()}).get().code == 0,
-              "real WMI same-state local dimming and EC verification");
+              "real WMI same-state local dimming");
     auto save = worker.request(SlotSave{1}).get();
     check(save.code == 0 && save.saved, "actual controller slot capture integrates peripheral owners");
     auto after = worker.request(PeripheralRead{true}).get();

@@ -240,7 +240,9 @@ that EC support byte 1 reports and no HID controller has is written through the 
 the EC forgets it at shutdown and EC init starts its rainbow animation, so the saved intent
 is written again at startup and after a re-initialization. Local dimming is not offered, read
 or written where the internal panel's EDID names it OLED (DisplayID 2.x Display Parameters
-block); no other check tells a Mini-LED panel apart. Queue
+block); no other check tells a Mini-LED panel apart. It is the BIOS's panel-line command alone
+(WMI `0x0E`/`0x0D`); the line cannot be read, so the box and a captured slot show what this run
+last set. Queue
 acceptance is not completed cooler Apply or saved state. Unlocked GPU power writes
 qualify and maintain the live F7 laptop budget, which can fall below the VBIOS
 maximum when Dynamic Boost is off. Independent usable GPU features survive

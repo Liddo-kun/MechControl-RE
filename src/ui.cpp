@@ -1393,7 +1393,12 @@ private:
         auto muted = palette().muted;
         if (dimmingOffered_) s.open(L"Local Dimming (Mini-LED)");
         s.check(dimmingId, dimmingOffered_, font_);
-        if (dimmingOffered_) s.close();
+        if (dimmingOffered_) {
+            // Measured on the BOE NE160QDM-NM9: HDR keeps the zones on whatever the line says, and a user's panel went
+            // black when HDR came on with dimming on and the NVIDIA GPU driving the panel.
+            note(L"No effect in HDR, where the panel always dims. Turn it off before turning HDR on.", muted);
+            s.close();
+        }
         auto advanced = state_.value("advanced", Json::object());
         bool gsync = advanced.value("gsyncKey", Json()).is_object(),
              optimus = advanced.value("advancedOptimus", Json()).is_object();
@@ -3192,7 +3197,6 @@ private:
     void peripherals(const Json& j) {
         if (j.contains("battery")) peripheralState_.erase("batteryError");
         if (j.contains("lightingIntent")) peripheralState_.erase("logoError");
-        if (j.contains("dimmingAvailable")) peripheralState_.erase("dimmingError");
         for (auto i = j.begin(); i != j.end(); ++i)
             if (i.key() != "ui") peripheralState_[i.key()] = i.value();
         if (j.contains("coolerAvailable")) coolerAvailable_ = j["coolerAvailable"].get<bool>();
@@ -3259,9 +3263,7 @@ private:
     // last failure) and the EC backlight in the Dynamic display mode. Texts and sections that change relay it out.
     void bindDisplay() {
         const auto& p = peripheralState_;
-        if (p.contains("dimmingError"))
-            setStatus(L"Local dimming read failed independently: " + w(p["dimmingError"].get<std::string>()));
-        enable(dimmingId, p.value("dimmingAvailable", false) && !p.contains("dimmingError"));
+        enable(dimmingId, p.value("dimmingAvailable", false));
         if (p.contains("localDimming")) checked(dimmingId, p["localDimming"]);
         auto advanced = state_.value("advanced", Json::object());
         std::wstring key = dimmingOffered_ ? L"+" : L"-";

@@ -323,13 +323,13 @@ void Controller::log_cpu(const std::vector<EcWrite>& w) { // PL1, PL2, PL4, temp
 }
 void Controller::dimming(bool value) {
     if (!peripheral_hardware_ || panel_oled_) throw std::runtime_error("Local dimming hardware unavailable");
-    int epoch = epoch_;
     writes_started_ = true;
+    dimming_.reset();
     run_blocking_([&] { set_local_dimming(value); });
-    if (epoch != epoch_) throw std::runtime_error("EC reactivated during local dimming; reapply required");
-    if (((session_.transport().read(0x72B) & 2) != 0) != value)
-        throw std::runtime_error("Local dimming EC readback mismatch");
+    dimming_ = value;
     dimming_available_ = true;
+    // Nothing reads the line back, so the log is the only record of it beside a display fault.
+    diagnostic_(std::string("[Local dimming] ") + (value ? "On" : "Off"));
 }
 void Controller::emergency(int action) {
     auto& p = session_.profile;
@@ -1166,14 +1166,9 @@ UserProfile Controller::capture(int slot) {
         if (!profile.lighting) profile.lighting = LightingSettings{};
         lighting_->capture(*profile.lighting);
     }
-    if (peripheral_hardware_ && !panel_oled_) {
-        if (!dimming_available_) run_blocking_([&] { dimming_available_ = local_dimming_available(); });
-        if (dimming_available_) try {
-                if (!profile.lighting) profile.lighting = LightingSettings{};
-                profile.lighting->local_dimming = (session_.transport().read(0x72B) & 2) != 0;
-            } catch (const std::exception& e) {
-                diagnostic_(std::string("Dimming capture failed; target intent retained: ") + e.what());
-            }
+    if (dimming_) {
+        if (!profile.lighting) profile.lighting = LightingSettings{};
+        profile.lighting->local_dimming = *dimming_;
     }
     if (cooler_) profile.cooler = cooler_->intent(); // Requested settings, never GATT readback.
     if (thermal_->tripped())
@@ -1693,11 +1688,7 @@ ControlResult Controller::run(const PeripheralRead& c) {
     if (peripheral_hardware_ && !panel_oled_ && !dimming_available_)
         run_blocking_([&] { dimming_available_ = local_dimming_available(); });
     j["dimmingAvailable"] = dimming_available_;
-    if (dimming_available_) try {
-            j["localDimming"] = (session_.transport().read(0x72B) & 2) != 0;
-        } catch (const std::exception& e) {
-            j["dimmingError"] = e.what();
-        }
+    if (dimming_available_ && dimming_) j["localDimming"] = *dimming_;
     if (cooler_) j["cooler"] = cooler_->snapshot();
     if (c.battery && features_.battery()) try {
             j["battery"] = battery_status();

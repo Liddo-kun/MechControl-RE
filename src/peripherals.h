@@ -56,6 +56,9 @@ private:
     config::LightingState state_;
 };
 bool local_dimming_available();
+// The BIOS's command for the Mini-LED panel's dimming line (GPIO), as Tuxedo's Linux driver sends it. Nothing reads
+// the line back. Not 1/2, which reruns the BIOS's GPU power method and notifies the NVIDIA driver without reaching the
+// panel (re/notes/Dimming.md).
 void set_local_dimming(bool);
 void ensure_uefi_flags(const std::function<void(const std::string&)>&);
 // The OEM's UEFI variable as the BIOS holds it, for a diagnostic report: the BIOS keeps the Control Center's

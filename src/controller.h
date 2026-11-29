@@ -491,6 +491,7 @@ private:
     // See Controller::charge_limit. Unsupported lasts until the app restarts.
     enum class Hold { unknown, probing, confirmed, unsupported } hold_ = Hold::unknown;
     ULONGLONG charge_at_ = 0;
+    std::optional<bool> dimming_; // What this run last set; the panel's line cannot be read
     int probe_checks_ = 0;
     uint8_t probe_restore_ = 0;
     std::string charge_reason_, charge_note_, power_off_;

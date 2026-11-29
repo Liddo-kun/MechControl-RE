@@ -441,8 +441,6 @@ void set_local_dimming(bool enabled) {
     try {
         Com com;
         auto service = connect();
-        if (dimming_call(service.Get(), 0x0000050000000000ULL + (enabled ? 2 : 1)) != (enabled ? 0xBB : 0xAA))
-            throw std::runtime_error("Local dimming EC WMI result mismatch");
         if (dimming_call(service.Get(), 0x0000050000000000ULL + (enabled ? 0xE : 0xD)) != (enabled ? 0xE : 0xD))
             throw std::runtime_error("Local dimming GPIO WMI result mismatch");
     } catch (const winrt::hresult_error& e) {
