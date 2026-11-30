@@ -1,5 +1,8 @@
 # MechControl
 
+[![Sponsor](https://img.shields.io/badge/Sponsor-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Liddo-kun)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-FF6433?logo=kofi&logoColor=white)](https://ko-fi.com/okashira)
+
 An open-source replacement for the OEM Control Center on Uniwill-built gaming laptops sold as **MECHREVO**, **XMG** and **Eluktronics**. It talks to the laptop's embedded controller (EC) directly, so you don't need the Control Center app or its background services.
 
 MechControl is a native C++ Windows app. It needs no .NET runtime and keeps its memory use and background overhead low. The original C# version is on the [`legacy-csharp`](https://github.com/Liddo-kun/MechControl-RE/tree/legacy-csharp) branch; releases up to v1.6.0 are that version.
@@ -97,5 +100,9 @@ The default build directory is `C:/Temp/tandem/MechControl-native-build`; change
 
 - [`docs/architecture.md`](docs/architecture.md): how the app is put together
 - [`docs/release.md`](docs/release.md): the notes shipped with each release, including performance counters
+
+## Support
+
+MechControl is free. If it's useful to you, you can support its development through [GitHub Sponsors](https://github.com/sponsors/Liddo-kun) or [Ko-fi](https://ko-fi.com/okashira).
 
 MechControl isn't affiliated with MECHREVO, XMG, Eluktronics or Uniwill.
