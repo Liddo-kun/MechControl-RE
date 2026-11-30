@@ -219,7 +219,11 @@ key, entry or byte, and the delayed GPU check restores what that resets. NVIDIA'
 (`NVDisplay.ContainerLocalSystem`), which carries out the driver's saved display mode, is stopped before
 that restart and started again from `tick` 10 s later: running through the restart, it has broken the
 switch that follows. After a live switch
-the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. While
+the driver reports the panel as external DisplayPort, so the panel is found by its EDID IDs. After a
+switch back to the integrated GPU the panel can keep showing the frame it stored in self-refresh, so the
+UI, 2 s after the move, clears the panel's self-refresh enable bit (DPCD `0x170` bit 0) when the panel
+reports that state (`optimus::release_self_refresh`, through Intel's IGCL or AMD's ADL, which reach the
+panel only while that GPU has it), then changes the refresh rate and sets it back for a full mode set. While
 DPMF reads 4, NVIDIA's display service sends Windows' brightness where the BIOS's `NvWmiBrightness`
 method says, and these BIOSes say the EC, whose backlight the panel ignores in HDR. So
 `backlight_start`, at startup after the byte, writes the service's override `brSource` = 3 (deleted

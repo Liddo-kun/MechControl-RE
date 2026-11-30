@@ -3082,9 +3082,11 @@ private:
         return int(std::max(a.cx, b.cx));
     }
     // Advanced Optimus: when the NVIDIA driver hands the panel back to the integrated GPU, Windows attaches that GPU's
-    // display at once but the picture stays frozen until a full mode set, and a mode set that changes nothing is
-    // skipped (re/advanced-optimus/docs/findings.md, Test 9). So the panel's refresh rate is changed and set back as
-    // tested there: the first step 2 s after the move, outside the display-change broadcast, the second 2 s later.
+    // display at once but the picture stays frozen: the panel keeps showing the frame it stored in self-refresh. 2 s
+    // after the move, outside the display-change broadcast, the panel is taken out of self-refresh if it reports that
+    // (optimus::release_self_refresh), then its refresh rate is changed and set back 2 s later, a full mode set that
+    // lets the integrated GPU set the panel up (a mode set that changes nothing is skipped). The mode set alone
+    // recovered SDR but not HDR (re/notes/advanced_optimus.md, "Freeze at the switch back").
     void panelMoved() {
         auto panel = optimus::panel_adapter();
         if (!panel) return; // Not shown, for example during a switch: the side it was last on stands.
@@ -3108,6 +3110,7 @@ private:
             KillTimer(window_, panelTimer);
             panelHz_ = 0;
         } else if (!panelHz_) {
+            log_.write("Panel back on the integrated GPU: " + optimus::release_self_refresh());
             auto [hz, other] = optimus::refresh_rates(panel->display);
             LONG result = other ? set(other) : DISP_CHANGE_BADMODE;
             log_.write("Panel back on the integrated GPU: refresh rate " + std::to_string(hz) + " -> " +

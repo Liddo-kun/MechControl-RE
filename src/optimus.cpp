@@ -9,7 +9,9 @@
 #include "wmi.h"
 #include <algorithm>
 #include <charconv>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <variant>
 
 namespace mech::optimus {
@@ -633,6 +635,196 @@ std::pair<DWORD, DWORD> refresh_rates(const std::wstring& display) {
             m.dmDisplayFrequency != now.dmDisplayFrequency && (!other || m.dmDisplayFrequency < other))
             other = m.dmDisplayFrequency;
     return {now.dmDisplayFrequency, other};
+}
+namespace {
+// One DPCD byte through the integrated GPU's library. A panel can defer an AUX transaction, so each is tried a few
+// times.
+using DpcdRead = std::function<uint8_t(uint32_t)>;
+using DpcdWrite = std::function<void(uint32_t, uint8_t)>;
+template <class F> void aux_retry(F transaction, const char* what) {
+    int status = 0;
+    for (int i = 0; i < 5; ++i, Sleep(10))
+        if (!(status = transaction())) return;
+    throw std::runtime_error(std::string(what) + " failed (" + std::to_string(status) + ")");
+}
+std::string release(const DpcdRead& read, const DpcdWrite& write, const char* via) {
+    constexpr uint32_t config_address = 0x170, status_address = 0x2008;
+    uint8_t config = read(config_address), status = read(status_address);
+    auto state = "0x170 " + hex4(config).substr(2) + ", 0x2008 " + hex4(status).substr(2);
+    if (!(config & 1) || (status & 7) != 2) return "panel not held in self-refresh (" + state + ", " + via + ")";
+    write(config_address, uint8_t(config & ~1));
+    return "panel was showing its stored frame (" + state + "); self-refresh turned off through " + via +
+           ", 0x2008 now " + hex4(read(status_address)).substr(2);
+}
+// Intel's Graphics Control Library, layouts from its igcl_api.h (as in cnbright/gpu_aux, MIT): the internal panel is
+// the attached DisplayPort output whose encoder is flagged internal.
+struct CtlInit {
+    uint32_t size;
+    uint8_t version;
+    uint32_t app_version, flags, supported_version;
+    uint8_t application_id[16];
+};
+struct CtlHandle {
+    void* data;
+    uint32_t size;
+};
+struct CtlDisplay {
+    uint32_t size;
+    uint8_t version;
+    CtlHandle encoder;
+    uint32_t type, mux_type, converter_output;
+    uint8_t spec[3];
+    uint32_t bpc, converter_type, config_flags;
+    uint8_t rest[148];
+};
+struct CtlEncoder {
+    uint32_t size;
+    uint8_t version;
+    CtlHandle encoder;
+    uint32_t type;
+    bool converter;
+    uint8_t spec[3];
+    uint32_t bpc, config_flags;
+    uint8_t rest[72];
+};
+struct CtlAux {
+    uint32_t size;
+    uint8_t version;
+    uint32_t operation, flags, address;
+    uint64_t rad;
+    uint32_t port, data_size;
+    uint8_t data[132];
+};
+static_assert(sizeof(CtlInit) == 0x24 && sizeof(CtlDisplay) == 0xC8 && sizeof(CtlEncoder) == 0x70 &&
+              sizeof(CtlAux) == 0xB0);
+std::optional<std::string> release_intel() {
+    auto lib = LoadLibraryExW(L"ControlLib.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!lib) return {};
+    std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> hold(lib, FreeLibrary);
+    auto get = [&](const char* name) {
+        auto f = GetProcAddress(lib, name);
+        if (!f) throw std::runtime_error(std::string("ControlLib.dll lacks ") + name);
+        return f;
+    };
+    auto init = reinterpret_cast<uint32_t(__cdecl*)(CtlInit*, void**)>(get("ctlInit"));
+    auto close = reinterpret_cast<uint32_t(__cdecl*)(void*)>(get("ctlClose"));
+    using Enumerate = uint32_t(__cdecl*)(void*, uint32_t*, void**);
+    auto devices = reinterpret_cast<Enumerate>(get("ctlEnumerateDevices"));
+    auto outputs = reinterpret_cast<Enumerate>(get("ctlEnumerateDisplayOutputs"));
+    auto display = reinterpret_cast<uint32_t(__cdecl*)(void*, CtlDisplay*)>(get("ctlGetDisplayProperties"));
+    auto encoder = reinterpret_cast<uint32_t(__cdecl*)(void*, CtlEncoder*)>(get("ctlGetAdaperDisplayEncoderProperties"));
+    auto aux = reinterpret_cast<uint32_t(__cdecl*)(void*, CtlAux*)>(get("ctlAUXAccess"));
+    CtlInit args{sizeof(CtlInit), 0, 0x00010001};
+    void* api = nullptr;
+    if (auto status = init(&args, &api)) throw std::runtime_error("IGCL init failed (" + std::to_string(status) + ")");
+    std::unique_ptr<void, decltype(close)> hold_api(api, close);
+    auto list = [](Enumerate e, void* parent) {
+        uint32_t n = 0;
+        std::vector<void*> handles;
+        if (!e(parent, &n, nullptr) && n) {
+            handles.resize(n);
+            if (e(parent, &n, handles.data())) n = 0;
+            handles.resize(n);
+        }
+        return handles;
+    };
+    for (auto device : list(devices, api))
+        for (auto output : list(outputs, device)) {
+            CtlDisplay d{sizeof(CtlDisplay)};
+            CtlEncoder e{sizeof(CtlEncoder)};
+            // Attached (bit 1), DisplayPort (type 1), internal encoder (bit 0)
+            if (display(output, &d) || !(d.config_flags & 2) || d.type != 1 || encoder(output, &e) ||
+                !(e.config_flags & 1))
+                continue;
+            auto transfer = [&](uint32_t operation, uint32_t address, uint8_t value) {
+                CtlAux a{sizeof(CtlAux), 0, operation, 1, address}; // Native AUX
+                a.data_size = 1;
+                a.data[0] = value;
+                aux_retry([&] { return int(aux(output, &a)); }, operation == 1 ? "IGCL DPCD read" : "IGCL DPCD write");
+                return a.data[0];
+            };
+            return release([&](uint32_t address) { return transfer(1, address, 0); },
+                           [&](uint32_t address, uint8_t value) { transfer(2, address, value); }, "Intel IGCL");
+        }
+    return "no attached internal panel on the Intel GPU";
+}
+// AMD's Display Library, layouts from its adl_structures.h (as in cnbright/gpu_aux, MIT): the internal panel is the
+// connected display on an eDP connector (16).
+struct AdlAdapter {
+    int size, index;
+    char udid[256];
+    int bus, device, function, vendor;
+    char name[256], display_name[256];
+    int present, exist;
+    char driver_path[256], driver_path_ext[256], pnp[256];
+    int os_display_index;
+};
+struct AdlDisplay {
+    int logical_index, physical_index, logical_adapter, physical_adapter, controller;
+    char name[256], manufacturer[256];
+    int type, output_type, connector, info_mask, info_value;
+};
+struct AdlAux {
+    int size, status, command, address, data_size;
+    uint8_t data[16];
+};
+static_assert(sizeof(AdlAdapter) == 0x624 && sizeof(AdlDisplay) == 0x228 && sizeof(AdlAux) == 0x24);
+void* __stdcall adl_alloc(int size) { return malloc(size_t(size)); }
+std::optional<std::string> release_amd() {
+    auto lib = LoadLibraryExW(L"atiadlxx.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!lib) return {};
+    std::unique_ptr<std::remove_pointer_t<HMODULE>, decltype(&FreeLibrary)> hold(lib, FreeLibrary);
+    auto get = [&](const char* name) {
+        auto f = GetProcAddress(lib, name);
+        if (!f) throw std::runtime_error(std::string("atiadlxx.dll lacks ") + name);
+        return f;
+    };
+    auto create = reinterpret_cast<int(__cdecl*)(void*(__stdcall*)(int), int)>(get("ADL_Main_Control_Create"));
+    auto destroy = reinterpret_cast<int(__cdecl*)()>(get("ADL_Main_Control_Destroy"));
+    auto count = reinterpret_cast<int(__cdecl*)(int*)>(get("ADL_Adapter_NumberOfAdapters_Get"));
+    auto adapters = reinterpret_cast<int(__cdecl*)(AdlAdapter*, int)>(get("ADL_Adapter_AdapterInfo_Get"));
+    auto displays = reinterpret_cast<int(__cdecl*)(int, int*, AdlDisplay**, int)>(get("ADL_Display_DisplayInfo_Get"));
+    auto aux = reinterpret_cast<int(__cdecl*)(int, int, AdlAux*)>(get("ADL_Display_NativeAUXChannel_Access"));
+    if (auto status = create(adl_alloc, 1)) throw std::runtime_error("ADL init failed (" + std::to_string(status) + ")");
+    struct Destroy {
+        int(__cdecl* f)();
+        ~Destroy() { f(); }
+    } hold_adl{destroy};
+    int n = 0;
+    if (count(&n) || n <= 0) return "no AMD adapter";
+    std::vector<AdlAdapter> found(static_cast<size_t>(n));
+    for (auto& a : found) a.size = sizeof a;
+    if (adapters(found.data(), int(found.size() * sizeof(AdlAdapter)))) return "AMD adapters unreadable";
+    for (auto& a : found) {
+        if (a.present != 1 || (a.vendor != 1002 && a.vendor != 0x1002)) continue;
+        int shown = 0;
+        AdlDisplay* info = nullptr;
+        if (displays(a.index, &shown, &info, 0) || !info) continue;
+        std::unique_ptr<AdlDisplay, decltype(&free)> hold_info(info, free);
+        for (int i = 0; i < shown; ++i) {
+            if (info[i].connector != 16 || !(info[i].info_value & 1)) continue; // eDP, connected
+            auto transfer = [&](int command, uint32_t address, uint8_t value) {
+                AdlAux r{sizeof(AdlAux), 0, command, int(address), 1};
+                r.data[0] = value;
+                aux_retry([&] { return aux(a.index, info[i].logical_index, &r); },
+                          command == 0 ? "ADL DPCD read" : "ADL DPCD write");
+                return r.data[0];
+            };
+            return release([&](uint32_t address) { return transfer(0, address, 0); },
+                           [&](uint32_t address, uint8_t value) { transfer(1, address, value); }, "AMD ADL");
+        }
+    }
+    return "no connected eDP panel on an AMD adapter";
+}
+}
+std::string release_self_refresh() {
+    try {
+        if (auto r = release_intel()) return *r;
+        if (auto r = release_amd()) return *r;
+        return "panel self-refresh not checked: neither Intel's nor AMD's display library is installed";
+    } catch (const std::exception& e) {
+        return std::string("panel self-refresh not checked: ") + e.what();
+    }
 }
 std::string gsync_reason(Platform& p) {
     if (!p.gpu()) return "no NVIDIA GPU found";

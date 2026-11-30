@@ -111,6 +111,13 @@ std::optional<PanelAdapter> panel_adapter();
 // A display's refresh rate and the lowest other rate it offers in its current resolution and colour depth; the
 // second is 0 when there is none.
 std::pair<DWORD, DWORD> refresh_rates(const std::wstring& display);
+// After the NVIDIA driver hands the panel to the integrated GPU, the panel can stay in self-refresh and keep showing
+// the frame it stored, because neither GPU takes it out (re/notes/advanced_optimus.md, "Freeze at the switch back").
+// When the panel reports that (DPCD 0x2008 bits 2:0 = 2 with 0x170 bit 0 set), this clears the enable bit, which
+// releases it; a mode set afterwards lets the integrated GPU set the panel up itself. It goes through that GPU's own
+// library (Intel IGCL ControlLib.dll, AMD ADL atiadlxx.dll), which reaches the panel only while that GPU has it, so
+// it never writes while NVIDIA has the panel, whose next hand-over needs the bit. Returns a line for the log.
+std::string release_self_refresh();
 // Why the G-SYNC key cannot be offered: no NVIDIA GPU, unreadable IDs or a panel without adaptive sync. Empty when it
 // can. Reads only, and needs neither the display switch nor the Uniwill driver.
 std::string gsync_reason(Platform&);
