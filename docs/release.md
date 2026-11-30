@@ -113,8 +113,8 @@ profile's offset over this one, so its services must not start with Windows eith
 ## G-SYNC and Advanced Optimus
 
 Two settings on the **Display** tab, both off by default and not supported by the
-laptop makers. Tested on the X6AR55xY (the XMG NEO 16 E25 board) with an RTX 5090. Nothing is
-flashed; both take effect at the next Windows restart.
+laptop makers. Tested on the E25 and A25, with Intel and AMD CPUs; other systems are unknown.
+Nothing is flashed; both take effect at the next Windows restart.
 
 **Unlock G-SYNC on the laptop screen** generates a G-SYNC key for this laptop and loads it, with a
 GPU firmware entry, into the NVIDIA driver, which then treats the screen as a certified G-SYNC
@@ -122,7 +122,7 @@ display. Both live in the driver's registry key and stay across restarts. It app
 GPU and a screen that declares adaptive sync, and works while the NVIDIA GPU drives the screen.
 
 **Unlock Advanced Optimus** unlocks the display switch the BIOS hides (BIOS in its MSHybrid mode), so
-NVIDIA Control Panel's **Manage Display Mode** can move the screen between the Intel and NVIDIA GPUs
+NVIDIA Control Panel's **Manage Display Mode** can move the screen between the integrated and NVIDIA GPUs
 without a restart. The BIOS resets it at every start, so MechControl sets it again and restarts the
 GPU, pausing NVIDIA's display service for about 10 seconds, so NVIDIA Control Panel may not open right
 after sign-in. The screen goes black briefly when it changes GPU. Apps that hook into the display or
