@@ -65,6 +65,8 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     wait([&] { return ready_; });
     applyTheme(false); // Whatever Windows' app mode; the dark pages are captured at the end.
     show();
+    check(pageAt(0) == aboutPage && shownPage() == aboutPage, "About is the first tab, and the window opens on it");
+    page(0);
     wait([&] { return state_.contains("cpu"); });
     check(vfNoticed_ && statusNotice_ && status_.starts_with(L"Another tool's GPU overclock is active"),
           "the first GPU status finds offsets MechControl did not write and says so in the status bar");
@@ -337,14 +339,14 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     check(updateNotice_ == L"Version 99.0.0 is available. <a>Get it on GitHub</a>" &&
               announced_ == update::Version{99, 0, 0} && !updateBalloon_,
           "a newer release links to its page, and Check now shows no tray balloon");
-    check(IsWindowVisible(get(updateStatusId)) && IsWindowVisible(get(githubId)) && IsWindowVisible(get(discordId)),
-          "About shows the notice and the GitHub and Discord buttons");
+    check(IsWindowVisible(get(updateStatusId)) &&
+              std::ranges::all_of(linkButtons, [&](int id) { return IsWindowVisible(get(id)) != FALSE; }),
+          "About shows the notice and the GitHub, Discord, Sponsor and Ko-fi buttons");
     capture(L"about");
     // The V/F Curve tab on the fake driver: made when first shown and opened on the worker; then a slider, the memory
     // offset and a point offset, Apply with the readback once the driver settles, every number, Restore and Load.
-    check(vfOffered_ && TabCtrl_GetItemCount(tabs_) == vfPage + 1 && pageAt(vfPage - 1) == vfPage &&
-              pageAt(vfPage) == aboutPage && !vf_,
-          "an NVIDIA GPU offers the V/F Curve tab, before About, which is made only when shown");
+    check(vfOffered_ && TabCtrl_GetItemCount(tabs_) == vfPage + 1 && pageAt(vfPage) == vfPage && !vf_,
+          "an NVIDIA GPU offers the V/F Curve tab, last, which is made only when shown");
     page(vfPage);
     check(vf_ != nullptr, "showing the V/F Curve tab makes it");
     auto vfText = [&] { return vf_->text(); };

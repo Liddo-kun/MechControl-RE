@@ -42,8 +42,9 @@ assets are uploaded.
 for 64 and 256 px. The small sources sit on the pixel grid so the letter stays sharp.
 The About tab's marks in `resources/about/` are rendered from the Simple Icons paths beside them
 at 16, 20, 24, 32, 40, 48 and 64 px: `github-light.ico` in the light theme's text color
-(#1C1E21), `github-dark.ico` in the dark theme's (#E8EAEE) and `discord.ico` in Discord's blurple
-(#5865F2).
+(#1C1E21), `github-dark.ico` in the dark theme's (#E8EAEE), `discord.ico` in Discord's blurple
+(#5865F2), `githubsponsors.ico` in GitHub Sponsors' pink (#EA4AAA) and `kofi.ico` in Ko-fi's
+orange (#FF6433).
 
 
 ## Measuring

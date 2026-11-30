@@ -28,8 +28,9 @@ on battery. The project page has a PowerShell command for this.
 
 ## Update notice
 
-The **About** tab shows the version, the system information and links to the project's GitHub
-page and Discord server. Once a day, starting a minute after MechControl starts, it asks GitHub
+The **About** tab, the first one the window opens on, shows the version, the system information
+and links to the project's GitHub page and Discord server. **Sponsor** (GitHub Sponsors) and
+**Ko-fi** take donations if you want to support the project. Once a day, starting a minute after MechControl starts, it asks GitHub
 for the latest release. This is the only connection it makes to the internet. When a newer
 version exists, the tray shows a notice once, and the About tab links to the release page.
 MechControl never downloads or installs anything itself. To update, exit it from the tray and

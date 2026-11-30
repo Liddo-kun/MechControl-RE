@@ -28,7 +28,7 @@ SOFTWARE.
 
 # Simple Icons
 
-The GitHub and Discord marks in `resources/about/` come from Simple Icons
-(https://simpleicons.org), released under CC0 1.0 Universal. GitHub and Discord
-are trademarks of their owners. The marks are used only to link to this
+The GitHub, Discord, GitHub Sponsors and Ko-fi marks in `resources/about/` come
+from Simple Icons (https://simpleicons.org), released under CC0 1.0 Universal.
+GitHub, Discord and Ko-fi are trademarks of their owners. The marks are used only to link to this
 project's pages on those services.

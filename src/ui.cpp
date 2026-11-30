@@ -41,9 +41,10 @@ constexpr wchar_t panelClass[] = L"MechControl.Native.Panel";
 constexpr UINT trayMessage = WM_APP + 2, fanEditMessage = WM_APP + 4;
 constexpr int appIconId = 1; // resources/app.rc; the lowest icon ID is the one Explorer shows for the executable.
 // The pages made at startup, Power to About (which holds the system information) and Display, then the V/F Curve tab,
-// which is offered on an NVIDIA GPU only. The tabs show them in tabOrder, About last; a tab's lParam is its page.
+// which is offered on an NVIDIA GPU only. The tabs show them in tabOrder; a tab's lParam is its page. About comes
+// first, so the window opens on it.
 constexpr int aboutPage = 6, displayPage = 7, pageCount = 8, vfPage = pageCount;
-constexpr int tabOrder[]{0, 1, 2, 3, 4, displayPage, 5, vfPage, aboutPage};
+constexpr int tabOrder[]{aboutPage, 0, displayPage, 1, 2, 3, 4, 5, vfPage};
 // GUID_CONSOLE_DISPLAY_STATE and GUID_ACDC_POWER_SOURCE.
 constexpr GUID displayState{0x6FE69556, 0x704A, 0x47A0, {0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47}},
     powerSource{0x5D3E9A59, 0xE9D5, 0x4B00, {0xA6, 0xBD, 0xFF, 0x34, 0xFF, 0x51, 0x65, 0x48}};
@@ -144,12 +145,19 @@ enum Id {
     checkNowId,
     updateCheckId,
     githubId,
-    discordId
+    discordId,
+    sponsorId,
+    kofiId
 };
-// resources/app.rc: the About section's GitHub mark in dark ink (3: light ink), and the Discord mark.
-constexpr int githubIconId = 2, discordIconId = 4;
+// resources/app.rc: the About section's GitHub mark in dark ink (3: light ink), then the Discord, GitHub Sponsors
+// and Ko-fi marks.
+constexpr int githubIconId = 2, discordIconId = 4, sponsorIconId = 5, kofiIconId = 6;
 constexpr wchar_t githubUrl[] = L"https://github.com/Liddo-kun/MechControl-RE",
-                  discordUrl[] = L"https://discord.gg/nEBspQXNR";
+                  discordUrl[] = L"https://discord.gg/nEBspQXNR",
+                  sponsorUrl[] = L"https://github.com/sponsors/Liddo-kun", kofiUrl[] = L"https://ko-fi.com/okashira";
+// The About section's link buttons, in their order.
+constexpr int linkButtons[]{githubId, discordId, sponsorId, kofiId};
+constexpr bool linkButton(int id) { return id >= githubId && id <= kofiId; }
 // 1 animates the tray icon; GpuKeepAwake has 2 and 3.
 constexpr UINT_PTR updateTimer = 4, panelTimer = 5;
 #ifdef MECHCONTROL_PAGE_CHECK
@@ -567,10 +575,13 @@ private:
         return int(item.lParam);
     }
     int shownPage() const { return pageAt(TabCtrl_GetCurSel(tabs_)); }
-    void showPage(int page) {
+    // The tab that shows a page; -1 for none.
+    int tabOf(int page) const {
         for (int i = 0, n = TabCtrl_GetItemCount(tabs_); i < n; ++i)
-            if (pageAt(i) == page) TabCtrl_SetCurSel(tabs_, i);
+            if (pageAt(i) == page) return i;
+        return -1;
     }
+    void showPage(int page) { TabCtrl_SetCurSel(tabs_, tabOf(page)); }
     // Inserts a page's tab where tabOrder puts it among the tabs there.
     void addTab(int page, const wchar_t* name) {
         auto rank = [](int p) { return std::ranges::find(tabOrder, p) - std::begin(tabOrder); };
@@ -834,6 +845,8 @@ private:
         check(aboutPage, updateCheckId, L"Check for updates daily");
         row(aboutPage, githubId, L"GitHub", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
         row(aboutPage, discordId, L"Discord", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
+        row(aboutPage, sponsorId, L"Sponsor", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
+        row(aboutPage, kofiId, L"Ko-fi", L"BUTTON", WS_TABSTOP | BS_OWNERDRAW);
         showUpdate();
         progress_ = control(window_, PROGRESS_CLASSW, L"Device operation progress", PBS_MARQUEE, 0);
         ShowWindow(progress_, SW_HIDE);
@@ -842,6 +855,7 @@ private:
         ChangeWindowMessageFilterEx(window_, WM_SETTINGCHANGE, MSGFLT_ALLOW, nullptr);
         applyTheme(systemDark());
         applyDpi();
+        showPage(aboutPage);
         selectPage();
         edited_.clear();
         updating_ = false;
@@ -907,8 +921,8 @@ private:
         // The About section's app icon and the marks on its link buttons, each from its nearest larger size.
         for (auto& icon : aboutIcons_)
             if (icon) DestroyIcon(std::exchange(icon, nullptr));
-        constexpr int icons[]{appIconId, githubIconId, githubIconId + 1, discordIconId};
-        for (int i = 0; i < 4; ++i)
+        constexpr int icons[]{appIconId, githubIconId, githubIconId + 1, discordIconId, sponsorIconId, kofiIconId};
+        for (int i = 0; i < int(std::size(icons)); ++i)
             LoadIconWithScaleDown(instance_, MAKEINTRESOURCEW(icons[i]), scale(i ? 16 : 40), scale(i ? 16 : 40),
                                   &aboutIcons_[i]);
         setThemeDpi(dpi_);
@@ -1496,7 +1510,8 @@ private:
         s.frames.back().rect.right = cx + ref(135);
         if (s.place) coolerSwatch_ = swatch;
     }
-    // About: the app icon, name and version with the update notice beside it, the update controls, then the links.
+    // About: the app icon, name and version with the update notice beside it, the update controls, the GitHub and
+    // Discord links, then the request for support above its two links.
     void layoutAbout(Sections& s) {
         s.open(L"About", s.x, 0);
         int left = s.x + ref(21), icon = scale(40), header = s.height(header_), textLeft = left + icon + ref(18);
@@ -1518,15 +1533,23 @@ private:
         s.put(get(updateCheckId), left + check + ref(20), s.y + (s.button - s.box) / 2, box, s.box);
         right = std::max(right, left + check + ref(20) + box);
         s.y += s.button + ref(12);
-        int x = left;
-        for (int id : {githubId, discordId}) {
-            // A link button: its mark, then its name.
-            int w = ref(16) + scale(16) + ref(10) + s.extent(font_, text(get(id))) + ref(22);
-            s.put(get(id), x, s.y, w, s.button);
-            x += w + ref(12);
-        }
-        right = std::max(right, x - ref(12));
-        s.y += s.button;
+        // A row of link buttons, each its mark, then its name.
+        auto links = [&](std::initializer_list<int> ids) {
+            int x = left;
+            for (int id : ids) {
+                int w = ref(16) + scale(16) + ref(10) + s.extent(font_, text(get(id))) + ref(22);
+                s.put(get(id), x, s.y, w, s.button);
+                x += w + ref(12);
+            }
+            right = std::max(right, x - ref(12));
+            s.y += s.button;
+        };
+        links({githubId, discordId});
+        s.y = s.paragraph(L"This has not been a small project, this app is months of development. Help me pay for "
+                          L"tokens and time to develop it:",
+                          left, s.y + ref(16), right, palette().text, font_) +
+              ref(8);
+        links({sponsorId, kofiId});
         auto& f = s.frames.back();
         f.rect.right = s.fit(f.title, s.x, right + ref(21));
         s.close();
@@ -1957,7 +1980,7 @@ private:
         }
     }
     bool flat(int id) const {
-        return id == saveId || id == defaultsId || id == readId || id == githubId || id == discordId ||
+        return id == saveId || id == defaultsId || id == readId || linkButton(id) ||
                (id >= slotId && id < slotId + 5);
     }
     bool emptySlot(int i) const { return state_.contains("slots") && !state_.at("slots").at(i).get<bool>(); }
@@ -1994,14 +2017,12 @@ private:
         }
         UINT align = DT_CENTER;
         // The About section's link buttons start with their mark; GitHub's is in the ink nearer the text color.
-        if (id == githubId || id == discordId) {
+        if (linkButton(id)) {
             bool lightInk = GetRValue(p.text) + GetGValue(p.text) + GetBValue(p.text) > 384;
             int size = scale(16), x = r.left + ref(16);
             DrawIconEx(dc, x, (r.top + r.bottom - size) / 2,
-                       aboutIcons_[id == discordId ? 3
-                                   : lightInk      ? 2
-                                                   : 1],
-                       size, size, 0, nullptr, DI_NORMAL);
+                       aboutIcons_[id == githubId ? (lightInk ? 2 : 1) : 3 + (id - discordId)], size, size, 0,
+                       nullptr, DI_NORMAL);
             r.left = x + size + ref(10);
             align = DT_LEFT;
         }
@@ -2459,6 +2480,8 @@ private:
         case checkNowId: checkUpdates(true); break;
         case githubId: openUnelevated(githubUrl); break;
         case discordId: openUnelevated(discordUrl); break;
+        case sponsorId: openUnelevated(sponsorUrl); break;
+        case kofiId: openUnelevated(kofiUrl); break;
         case bypassId:
         case coolerFlagId:
         case autoBootId:
@@ -3667,7 +3690,7 @@ private:
         item.pszText = const_cast<LPWSTR>(tripped_            ? L"Thermal Failsafe (!)"
                                           : !warning_.empty() ? L"Thermal Failsafe (configuration !)"
                                                               : L"Thermal Failsafe");
-        TabCtrl_SetItem(tabs_, 2, &item);
+        TabCtrl_SetItem(tabs_, tabOf(2), &item);
         if (trayAdded_) tray();
     }
     void balloon(const std::wstring& title, const std::wstring& text, DWORD flags) {
@@ -3972,8 +3995,9 @@ private:
     std::array<HICON, 5> slotIcons_{};
     std::vector<HICON> animation_;
     HICON appIcon_ = nullptr;
-    // The About section: its app icon, GitHub's mark in dark and in light ink, Discord's mark; where the app icon is.
-    std::array<HICON, 4> aboutIcons_{};
+    // The About section: its app icon, GitHub's mark in dark and in light ink, the Discord, GitHub Sponsors and Ko-fi
+    // marks; where the app icon is.
+    std::array<HICON, 6> aboutIcons_{};
     RECT aboutIcon_{};
     // The update notice. latest_ is the release the last successful check found; announced_ the one the tray told.
     bool updateCheck_ = false, checking_ = false, manualCheck_ = false, updateBalloon_ = false;
