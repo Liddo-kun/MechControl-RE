@@ -108,7 +108,8 @@ inline constexpr uint8_t bit = 0x20;
 // The single-zone RGB keyboard the EC drives (re/register_reference.md 6.1). Where there is a logo instead, these
 // same addresses are the profile's logo registers.
 namespace ec_keyboard {
-inline constexpr int support = 0x766, // Bit 2: the keyboard is there. Bit 5: the host may set its color.
+inline constexpr int support = 0x766, // Bit 2: the keyboard is there. Bit 5: China mode, the host may set its color.
+    china_mode = 0x782,               // Bit 6: China mode too; the EC sets it with 0x766 bit 5.
     apply = 0x767,                    // Bit 5 applies the color; the EC clears it.
     color = 0x769,                    // Red, green and blue, 0-50 each.
     status = 0x78C;                   // Bits 7:5 level 0-4, bit 4 applies it, bit 1 backlight off.

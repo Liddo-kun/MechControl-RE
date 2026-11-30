@@ -165,15 +165,43 @@ void keyboard_on_ec(const std::filesystem::path& root) {
     ProfileStore store(path, false, log);
     Lighting owner(session, store, log, false);
     check(owner.available(0) && !owner.available(2) && !owner.available(3),
-          "support byte 2 bits 2 and 5 offer the keyboard without a HID controller, and nothing else");
+          "support byte 2 bit 2 offers the keyboard without a HID controller, and nothing else");
     {
-        auto unset = std::make_shared<FakeState>(*state);
-        unset->bytes[0x766] = 0xD7;
-        EcSession other([&](const std::wstring&) { return std::make_unique<Channel>(unset); }, log, false,
-                        [](unsigned) {}, profiles_directory(),
-                        Identity{"Avell A70 MOB", "fixture", "intel", uint8_t(16)});
-        check(!Lighting(other, store, log, false).available(0),
-              "no EC keyboard while the EC does not let the host set its color");
+        // A GM5AGFO (Monster ABRA A5 V19.3, EC 71.0) after boot, before any Fn backlight key: China mode is off.
+        auto off = std::make_shared<FakeState>(*state);
+        off->bytes[0x766] = 0x94;
+        off->bytes[0x782] = 0x1D;
+        off->writes.clear();
+        auto session_of = [&](std::shared_ptr<FakeState> s) {
+            return std::make_unique<EcSession>([s](const std::wstring&) { return std::make_unique<Channel>(s); }, log,
+                                               false, [](unsigned) {}, profiles_directory(),
+                                               Identity{"ABRA A5 V19.3", "fixture", "intel", uint8_t(16)});
+        };
+        auto other = session_of(off);
+        Lighting china(*other, store, log, false);
+        china.zone(0, Zone{true, 255, 128, 0, 75});
+        china.zone(0, Zone{true, 255, 128, 0, 75});
+        check(china.available(0) && off->writes == std::vector<std::pair<int, int>>{{0x766, 0xB4},
+                                                                                    {0x782, 0x5D},
+                                                                                    {0x769, 50},
+                                                                                    {0x76A, 25},
+                                                                                    {0x76B, 0},
+                                                                                    {0x767, 0x21},
+                                                                                    {0x78C, 0x79},
+                                                                                    {0x769, 50},
+                                                                                    {0x76A, 25},
+                                                                                    {0x76B, 0},
+                                                                                    {0x767, 0x21},
+                                                                                    {0x78C, 0x79}},
+              "China mode off: the keyboard is offered, and both bits are set alone once, before the first color");
+        off->writes.clear();
+        china.zone(0, Zone{false, 255, 128, 0, 75});
+        off->bytes[0x766] = 0x94;
+        china.zone(0, Zone{false, 255, 128, 0, 75});
+        check(off->writes == std::vector<std::pair<int, int>>{{0x78C, 0x19}, {0x78C, 0x19}},
+              "turning the EC keyboard off never sets China mode");
+        off->bytes[0x766] = 0x90;
+        check(!Lighting(*session_of(off), store, log, false).available(0), "no EC keyboard without support byte 2 bit 2");
     }
     Zone orange{true, 255, 128, 0, 75};
     owner.change(0, orange);

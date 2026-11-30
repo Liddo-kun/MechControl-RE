@@ -245,7 +245,8 @@ the tag with `MECHCONTROL_VERSION` from CMake and, for an automatic check, shows
 per newer version. Clicking the balloon opens the About tab. Pre-release tags never match.
 `peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. A single-zone RGB
 keyboard has no HID controller; where EC support byte 2 reports one, its zone is written through
-the EC instead, and what the EC holds replaces the saved intent before that is shown, captured
+the EC instead. Before lighting it the app turns on China mode, which lets the host set the
+color, if the EC has not yet done so on an Fn key. What the EC holds replaces the saved intent before that is shown, captured
 into a slot, or restored after the idle timer or sleep. A per-key ITE 8291 keyboard
 (`048D:CE00` revision 0.03) is one zone too: every key gets the zone's color. A light bar
 that EC support byte 1 reports and no HID controller has is written through the EC as well;
