@@ -1,0 +1,29 @@
+name: Feature request
+description: Something you'd like MechControl to do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please write this yourself, in your own words. Short is fine, and imperfect English is fine. Requests that read like chatbot output are closed without reply. See [CONTRIBUTING.md](https://github.com/Liddo-kun/MechControl-RE/blob/main/CONTRIBUTING.md).
+  - type: input
+    id: model
+    attributes:
+      label: Laptop
+      description: Brand and model as sold.
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: What would you like, and why?
+      description: What you want to do with your laptop that you can't today. If the OEM Control Center already does it, say where.
+    validations:
+      required: true
+  - type: checkboxes
+    id: own-words
+    attributes:
+      label: Your own words
+      options:
+        - label: I wrote this request myself. (Using a tool only to translate it is fine.)
+          required: true

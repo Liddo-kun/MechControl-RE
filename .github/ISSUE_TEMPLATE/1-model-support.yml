@@ -1,0 +1,46 @@
+name: Model support
+description: Your laptop loads the wrong profile, or features are greyed out or missing.
+title: "Support for "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please write this yourself, in your own words. A few honest sentences are better than a long AI-written report, and imperfect English is fine. Issues that read like chatbot output are closed without reply. See [CONTRIBUTING.md](https://github.com/Liddo-kun/MechControl-RE/blob/main/CONTRIBUTING.md).
+  - type: input
+    id: model
+    attributes:
+      label: Laptop
+      description: Brand and model as sold, for example "XMG NEO 17 E21" or "MECHREVO Yaoshi 16".
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MechControl version
+      description: Shown on the About tab.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What doesn't work?
+      description: Which profile loaded, which features are greyed out or wrong, and what you see in the OEM Control Center if you still have it.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: |
+        Drag both files into this box:
+        - `mechcontrol.log` from beside `MechControl.exe`
+        - `report.json`, made with `MechControl.exe --diagnose report.json` (read-only, safe to run while MechControl is running)
+    validations:
+      required: true
+  - type: checkboxes
+    id: own-words
+    attributes:
+      label: Your own words
+      options:
+        - label: I wrote this issue myself. (Using a tool only to translate it is fine.)
+          required: true
