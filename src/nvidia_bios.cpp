@@ -33,6 +33,22 @@ std::string Bios::version() const {
     }
     return s.str();
 }
+// Where entry 0 of the DCB's I2C devices table is (DCB pointer at 0x36, signature at +6; table pointer at +18, 4-byte
+// entries), within the first limit bytes; empty without such a table.
+static std::optional<size_t> i2c_entry(std::span<const uint8_t> b, size_t limit) {
+    auto u16 = [&](size_t p) { return p + 2 <= limit ? size_t(b[p] | b[p + 1] << 8) : 0; };
+    size_t dcb = u16(0x36);
+    if (dcb + 20 > limit || u32(b, dcb + 6) != 0x4edcbdcb) return {};
+    size_t table = u16(dcb + 18);
+    if (!table || table + 4 > limit || !b[table + 2] || b[table + 3] != 4) return {};
+    size_t e = table + b[table + 1];
+    if (e + 4 > limit) return {};
+    return e;
+}
+bool holds_display_entry(std::span<const uint8_t> image) {
+    auto e = i2c_entry(image, image.size());
+    return e && u32(image, *e) == display_entry;
+}
 Bios Bios::parse(Bytes bytes) {
     require(bytes.size() >= 512 && bytes.size() <= 0x1000000, "ROM size");
     Bios result;
@@ -92,13 +108,10 @@ Bios Bios::parse(Bytes bytes) {
         require(pos < b.size(), "unterminated image chain");
     }
     require(ended, "image count");
-    // The DCB (pointer at 0x36, signature at +6) and its I2C devices table (pointer at +18, 4-byte entries).
-    if (size_t dcb = u16(0x36); dcb + 20 <= legacy && u(dcb + 6) == 0x4edcbdcb)
-        if (size_t table = u16(dcb + 18); table && table + 4 <= legacy && b[table + 2] && b[table + 3] == 4)
-            if (size_t e = table + b[table + 1]; e + 4 <= legacy && (u(e) == display_entry || u(e) == 0xff)) {
-                result.entry = static_cast<int>(e);
-                result.certified = u(e) == display_entry;
-            }
+    if (auto e = i2c_entry(b, legacy); e && (u(*e) == display_entry || u(*e) == 0xff)) {
+        result.entry = static_cast<int>(*e);
+        result.certified = u(*e) == display_entry;
+    }
     // A display entry that came from a romOverride record leaves the image's sum as it was without it, and the
     // driver accepts that.
     require(legacy_sum == 0 || (result.certified && ((legacy_sum + 0xff - 0xe0 - 0xc2 - 0x10) & 255) == 0),

@@ -583,6 +583,8 @@ void bios_and_recovery(const std::filesystem::path& root) {
         auto broken = loaded;
         broken[0x500] ^= 1;
         refuses([&] { Bios::parse(broken); }, "any other change to the legacy image's sum is refused");
+        check(holds_display_entry(broken) && holds_display_entry(loaded) && !holds_display_entry(f.b),
+              "the entry is found in an image that other override records changed, and not where entry 0 is unused");
         HKEY again = nullptr; // The first Store closed the key.
         if (RegOpenKeyExW(HKEY_CURRENT_USER, key_name.c_str(), 0, KEY_ALL_ACCESS, &again))
             throw std::runtime_error("Fixture registry open failed");

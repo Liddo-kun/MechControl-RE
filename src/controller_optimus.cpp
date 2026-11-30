@@ -184,9 +184,28 @@ bool Controller::entry_store(std::string& log) {
         return staged;
     } catch (const std::exception& ex) {
         log += std::string(" display entry not ") + (on ? "written: " : "removed: ") + ex.what() + ";";
-        if (gsync)
+        if (on && entry_loaded())
+            log += " the driver has it already;";
+        else if (gsync)
             gsync_note_ =
                 std::string("G-SYNC runs in the driver's test mode, with its red text on the screen: ") + ex.what();
+        return false;
+    }
+}
+// Whether the driver runs with the display entry, from its BIOS or from a record staged earlier: then the BIOS image
+// it reports holds it. Where other tools' override records stop MechControl staging the entry, this tells whether
+// that matters. False when the image cannot be read. Like the temperature target it needs only NVAPI, so the same flag
+// says whether an NVIDIA GPU is there to ask.
+bool Controller::entry_loaded() {
+    if (!nvidia_ && !api_ && !temp_target_available_) return false;
+    try {
+        bool loaded = false;
+        nvidia_work([&] {
+            if (!nvidia_ && !api_) api_ = std::make_unique<nv::Api>();
+            loaded = nv::holds_display_entry(nvidia_ ? nvidia_->api().bios() : api_->bios());
+        });
+        return loaded;
+    } catch (const std::exception&) {
         return false;
     }
 }

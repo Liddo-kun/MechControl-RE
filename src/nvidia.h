@@ -27,6 +27,9 @@ struct Override {
 // and unused (FF 00 00 00) in the others. Without it the driver runs G-SYNC with a "test mode, uncertified display"
 // text on the screen (re/notes/advanced_optimus.md).
 inline constexpr uint32_t display_entry = 0x0010c2e0;
+// Whether a BIOS image holds display_entry. Reads only that table and checks nothing else, so it also answers for an
+// image that other tools' override records changed (Api::bios reports the image with the records applied).
+bool holds_display_entry(std::span<const uint8_t> image);
 struct Record {
     std::string name;
     Bytes data;
