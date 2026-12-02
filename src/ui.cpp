@@ -2968,7 +2968,10 @@ private:
         }
         if (j.contains("identity")) {
             identity_ = j["identity"];
-            SetWindowTextW(window_, (L"MechControl — " + w(state_.value("model", std::string{}))).c_str());
+            // The board name, which users recognise; the profile's project ID names a whole EC platform.
+            auto name = identity_.value("baseboard", std::string{});
+            if (name.empty()) name = state_.value("model", std::string{});
+            SetWindowTextW(window_, (L"MechControl — " + w(name)).c_str());
             layoutPage(pages_[aboutPage]);
         }
         bool selection = old != state_.value("activeSlot", 0);

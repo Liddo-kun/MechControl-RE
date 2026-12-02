@@ -27,6 +27,8 @@ struct Override {
 // and unused (FF 00 00 00) in the others. Without it the driver runs G-SYNC with a "test mode, uncertified display"
 // text on the screen (re/notes/advanced_optimus.md).
 inline constexpr uint32_t display_entry = 0x0010c2e0;
+// The range (1/5001000/5001000) that every unused RTX 50 policy entry holds, in the BIOS and as the driver reports it.
+inline constexpr uint32_t unused_limit = 5001000;
 // Whether a BIOS image holds display_entry. Reads only that table and checks nothing else, so it also answers for an
 // image that other tools' override records changed (Api::bios reports the image with the records applied).
 bool holds_display_entry(std::span<const uint8_t> image);

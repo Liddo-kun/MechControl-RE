@@ -1,0 +1,20 @@
+name: Issue
+description: A bug, a model that isn't fully supported, or an idea.
+body:
+  - type: markdown
+    attributes:
+      value: Please write this yourself. Imperfect English is fine, and so is using a tool to translate. AI-written issues get deleted.
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Mention your laptop model. For bugs and model support, drag `mechcontrol.log` (beside `MechControl.exe`) into this box.
+    validations:
+      required: true
+  - type: checkboxes
+    id: own-words
+    attributes:
+      label: Your own words
+      options:
+        - label: I wrote this issue myself.
+          required: true

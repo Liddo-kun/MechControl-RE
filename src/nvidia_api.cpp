@@ -414,6 +414,8 @@ Api::Rails Api::rails() {
         auto id = u32(m, q + 16) & 255;
         if ((id != 1 && id != 16) || (type == 13 && id != 1)) continue;
         require(range(rail.min, rail.def, rail.max), "current range");
+        // Single-rail GPUs (GB206/GB207) report their unused MSVDD entry as a second policy on the NVVDD sensor.
+        if (rail.min == 1 && rail.def == unused_limit && rail.max == unused_limit) continue;
         if (id == 1) {
             require(!nv, "ambiguous NVVDD policies");
             nv = rail;
