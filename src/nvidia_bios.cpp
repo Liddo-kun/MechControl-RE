@@ -167,12 +167,16 @@ Bios Bios::parse(Bytes bytes) {
                     "additional board-power policies");
         }
         result.nv = field(13, 7, 1);
-        result.ms = field(14, 7, 1);
+        auto ms = field(14, 7, 1);
         if (b[entry(9)] == 3 && u(entry(9) + 1) == 1) result.input = field(9, 3, 1);
+        // The 5050, 5060 and 5070 Laptop (GB206/GB207) monitor one rail: entries 11-14 share its channel and entry 14
+        // is unused, so there is no MSVDD limit. The driver reports the same (re/notes/nvidia_rtx50_gb206.md).
+        bool shared = b[entry(13) + 5] == b[entry(14) + 5];
         require(b[entry(11)] == 6 && b[entry(12)] == 6 && u(entry(11) + 1) == 1 && u(entry(12) + 1) == 1 &&
                     b[entry(11) + 5] == b[entry(13) + 5] && b[entry(12) + 5] == b[entry(14) + 5] &&
-                    b[entry(13) + 5] != b[entry(14) + 5],
+                    (!shared || (ms.min == 1 && ms.def == unused_limit && ms.max == unused_limit)),
                 "rail monitor identity");
+        if (!shared) result.ms = ms;
     }
     if (auto ptr = u(power + 0xf4)) {
         auto profile = map(ptr, 0x58e);

@@ -612,6 +612,33 @@ void rtx40() {
     check(p.settings.nvvdd_ma == 135000 && !p.settings.msvdd_ma && p.notice.find("MSVDD") != std::string::npos,
           "profile MSVDD value is skipped with a notice on a GPU without MSVDD");
 }
+// GB206/GB207 (5050/5060/5070 Laptop; 98.06.34.00.3A with the 621.40 driver): one monitored rail, entry 14 unused.
+void gb206() {
+    Fixture f;
+    for (int i : {11, 12, 14}) f.policy(i, i == 14 ? 7 : 6, 1, 26, 1, unused_limit, unused_limit);
+    f.policy(13, 7, 1, 26, 1, 120000, 120000);
+    auto b = Bios::parse(f.b);
+    check(b.nv.def == 120000 && b.nv.max == 120000 && !b.ms && b.input && b.offsets().size() == 5,
+          "GB206 table maps NVVDD from entry 13 and has no MSVDD");
+    refuses([&] { b.build({{}, {}, RailOverride{60000, 70000}, {}}); }, "GB206 refuses MSVDD overrides");
+    for (auto [offset, value] : {std::pair(17, 60000u), std::pair(13, 0u)}) {
+        Fixture m = f;
+        put(m.b, m.e(14) + offset, value);
+        refuses([&] { Bios::parse(m.b); }, "a shared rail channel needs exactly the unused range in entry 14");
+    }
+    Driver d;
+    put(d.monitor, 16, u32(d.monitor, 16) & ~(1u << 19));
+    d.policy(d.ms, 19, 2, 1, unused_limit, unused_limit);
+    put(d.control, 0x20 + d.ms * 0x28, unused_limit);
+    Api api([&](auto id, auto& b) { d.call(id, b); });
+    auto c = api.currents();
+    check(c.nv.current == 125000 && c.nv.max == 170000 && !c.ms && c.input,
+          "GB206 driver: the unused second policy on the NVVDD sensor is not a rail");
+    refuses([&] { api.set_currents({}, 30000, {}); }, "GB206 refuses MSVDD SET");
+    check(api.set_currents(126000, {}, {}).nv.current == 126000, "GB206 NVVDD SET/readback");
+    auto t = api.telemetry();
+    check(t.nv == 126883 && !t.ms && t.nv_limit == 125000u, "GB206 telemetry reads NVVDD without MSVDD");
+}
 int live(bool same_values) {
     Handle mutex(CreateMutexW(nullptr, TRUE, L"Global\\MechControl"));
     if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS)
@@ -689,6 +716,7 @@ int main(int argc, char** argv) {
         packets();
         bios_and_recovery(root);
         rtx40();
+        gb206();
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << "FAIL " << ex.what() << '\n';

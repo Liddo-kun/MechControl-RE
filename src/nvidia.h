@@ -22,6 +22,8 @@ struct Override {
     std::optional<uint32_t> power;
     std::optional<RailOverride> nv, ms, input;
 };
+// The range (1/5001000/5001000) that every unused RTX 50 policy entry holds, in the BIOS and as the driver reports it.
+inline constexpr uint32_t unused_limit = 5001000;
 struct Record {
     std::string name;
     Bytes data;
