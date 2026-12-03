@@ -200,8 +200,9 @@ void abi_and_guard() {
     s->calls.clear();
     delays.clear();
     refuses([&] { g.write(0x786, 0x8B); }, "redirect mismatch fails after bounded backoff");
-    require(delays == std::vector<unsigned>{450, 200, 350, 500} && writes(*s).size() == 1,
-            "redirect backoff is 1500 ms and does not rewrite command");
+    require(delays.size() == 22 && delays[0] == 450 && std::count(delays.begin(), delays.end(), 50u) == 21 &&
+                writes(*s).size() == 1,
+            "a redirect is read back from 450 ms, every 50 ms up to 1500 ms, and the command is not rewritten");
     s->ignored.erase(0x786);
     s->calls.clear();
     g.write(0x786, 0x8A);
@@ -233,8 +234,8 @@ void abi_and_guard() {
     s->ignored.insert(0x786);
     deferred_write(0x8D);
     refuses([&] { g.settle(); }, "a deferred mismatch fails when it is settled");
-    require(delays.size() == 4 && delays[1] == 200 && delays[2] == 350 && delays[3] == 500,
-            "a deferred mismatch keeps the bounded backoff");
+    require(delays.size() == 22 && delays[0] <= 450 && delays[1] == 50 && delays[21] == 50,
+            "a deferred mismatch is read back up to the same 1500 ms");
     deferred_write(0x8D);
     g.recover = [&] {
         ++recovery;

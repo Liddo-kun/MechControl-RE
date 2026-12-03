@@ -103,23 +103,26 @@ void WriteGuard::admit(int32_t address) const {
     if (!allow_.contains(address)) throw std::runtime_error("EC write address is not in the allowlist");
 }
 bool WriteGuard::verifies_same_address(int32_t a) const { return !unverifiable.contains(a) && !redirects_.contains(a); }
-// Reads a redirect's readback 450, 650, 1000 and 1500 ms after the write, of which `elapsed` ms have passed.
+// Whether a redirect's readback shows the value. The EC updates it on its own cycle, so it is read from 450 ms after
+// the write, of which `elapsed` ms have passed, and then every 50 ms until 1500 ms after it.
 bool WriteGuard::redirected(const config::Redirect& r, uint8_t value, unsigned elapsed) {
     uint8_t mask = (r.transform == "direct" || r.transform == "inverted_offset") ? 127 : 255;
-    constexpr unsigned times[]{450, 650, 1000, 1500};
-    for (size_t i = 0; i < std::size(times); ++i) {
-        if (i + 1 < std::size(times) && times[i + 1] <= elapsed) continue; // The read after this one is due too.
-        if (times[i] > elapsed) {
-            wait_(times[i] - elapsed);
-            elapsed = times[i];
-        }
-        if ((ec_.read(config::hex(r.read_addr)) & mask) == (value & mask)) return true;
+    if (elapsed < 450) {
+        wait_(450 - elapsed);
+        elapsed = 450;
     }
-    return false;
+    for (;; elapsed += 50) {
+        if ((ec_.read(config::hex(r.read_addr)) & mask) == (value & mask)) return true;
+        if (elapsed >= 1500) return false;
+        wait_(50);
+    }
+}
+static VerifyError unverified(int32_t address) {
+    return VerifyError("EC write verification failed at " + std::to_string(address));
 }
 void WriteGuard::write_verify(int32_t address, uint8_t value) {
     ec_.write(address, value);
-    if (!unsettled_.empty()) unsettled_.erase(address);
+    unsettled_.erase(address);
     if (unverifiable.contains(address)) return;
     if (auto i = redirects_.find(address); i != redirects_.end()) {
         if (deferred && !recovering_) {
@@ -134,18 +137,21 @@ void WriteGuard::write_verify(int32_t address, uint8_t value) {
         ec_.write(address, value);
         if (((ec_.read(address) ^ value) & kept) == 0) return;
     }
-    throw VerifyError("EC write verification failed at " + std::to_string(address));
+    throw unverified(address);
+}
+// A failed verification gets exactly one recovery and then the write again, with its own waits and no further catch.
+void WriteGuard::recover_write(int32_t address, uint8_t value, const VerifyError& failure) {
+    if (recovering_ || !recover) throw failure;
+    Raised scope(recovering_);
+    if (!recover()) throw failure;
+    write_verify(address, value);
 }
 void WriteGuard::write(int32_t address, uint8_t value) {
     admit(address);
     try {
         write_verify(address, value);
-    } catch (const VerifyError&) {
-        if (recovering_ || !recover) throw;
-        Raised scope(recovering_);
-
-        if (!recover()) throw;
-        write_verify(address, value); // Exactly one recovery and no recursive catch.
+    } catch (const VerifyError& failure) {
+        recover_write(address, value, failure);
     }
 }
 void WriteGuard::settle() {
@@ -154,13 +160,8 @@ void WriteGuard::settle() {
         unsettled_.erase(unsettled_.begin());
         auto elapsed =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - owed.written);
-        if (redirected(redirects_.at(address), owed.value, unsigned(std::min<long long>(elapsed.count(), 1500))))
-            continue;
-        VerifyError failure("EC write verification failed at " + std::to_string(address));
-        if (recovering_ || !recover) throw failure;
-        Raised scope(recovering_);
-        if (!recover()) throw failure;
-        write_verify(address, owed.value); // As in write(): one recovery, then the write again with its own waits.
+        if (!redirected(redirects_.at(address), owed.value, unsigned(std::min<long long>(elapsed.count(), 1500))))
+            recover_write(address, owed.value, unverified(address));
     }
 }
 void WriteGuard::bitfield(int32_t address, uint8_t mask, uint8_t value) {

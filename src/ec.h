@@ -68,6 +68,7 @@ public:
 
 private:
     void write_verify(int32_t address, uint8_t value);
+    void recover_write(int32_t address, uint8_t value, const VerifyError& failure);
     bool redirected(const config::Redirect&, uint8_t value, unsigned elapsed);
     struct Unsettled {
         uint8_t value;
