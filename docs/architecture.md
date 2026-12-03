@@ -198,7 +198,9 @@ detached thread through WinHTTP (delay-loaded, with 15 s timeouts). The thread p
 `Delivery`, which drops a reply that comes after shutdown, so nothing waits for it. The UI compares
 the tag with `MECHCONTROL_VERSION` from CMake and, for an automatic check, shows a tray balloon once
 per newer version. Clicking the balloon opens the About tab. Pre-release tags never match.
-`peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. A single-zone RGB
+`peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. The keyboard is the
+first usage-1 ITE controller that is not one of the OEM app's light-bar products, some of which
+also report usage 1. A single-zone RGB
 keyboard has no HID controller; where EC support byte 2 reports one, its zone is written through
 the EC instead. Before lighting it the app turns on China mode, which lets the host set the
 color, if the EC has not yet done so on an Fn key. What the EC holds replaces the saved intent before that is shown, captured
