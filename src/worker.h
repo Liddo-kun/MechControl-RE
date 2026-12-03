@@ -25,7 +25,9 @@ enum class ResultKind {
     selection,
     warning,
     update,
-    updateFailed
+    updateFailed,
+    perfKey,
+    perfKeyFailed
 };
 struct ModelSelection {
     std::vector<std::filesystem::path> paths;

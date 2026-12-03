@@ -1,6 +1,7 @@
 #include "worker.h"
 #include "counters.h"
 #include "update.h"
+#include "perf_key.h"
 #include <pdh.h>
 #include <iostream>
 #include <stdexcept>
@@ -43,6 +44,13 @@ int wmain(int argc, wchar_t**) {
         }
         require(refused && mech::update::current()[0] >= 3,
                 "a reply without a tag is an error; this build has a version");
+        using mech::perf_key::next;
+        std::array<bool, 5> all{true, true, true, true, true}, gap{true, true, true, false, true}, none{true, true};
+        require(next(3, all) == 4 && next(4, all) == 5 && next(5, all) == 3, "the performance key cycles slots 3-5");
+        require(next(0, all) == 3 && next(1, all) == 3 && next(3, gap) == 5 && next(5, gap) == 3 &&
+                    next(4, gap) == 5,
+                "the performance key starts at slot 3 and skips empty slots");
+        require(next(3, none) == 0 && next(0, none) == 0, "the performance key loads nothing without saved slots");
         if (argc > 1) {
             mech::Counters counters;
             require(counters.error() == ERROR_SUCCESS, "native PerfLib provider starts");

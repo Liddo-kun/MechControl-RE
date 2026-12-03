@@ -39,11 +39,11 @@ add_custom_command(OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mechcontrol_counters.h" "
   COMMAND "${CTRPP}" -o "${CMAKE_CURRENT_BINARY_DIR}/mechcontrol_counters.h"
     -rc "${CMAKE_CURRENT_BINARY_DIR}/counters.rc" "${CMAKE_CURRENT_SOURCE_DIR}/resources/counters.man"
   DEPENDS resources/counters.man VERBATIM)
-add_library(foundation STATIC src/log.cpp src/worker.cpp src/counters.cpp src/update.cpp
+add_library(foundation STATIC src/log.cpp src/worker.cpp src/counters.cpp src/update.cpp src/perf_key.cpp
   "${CMAKE_CURRENT_BINARY_DIR}/mechcontrol_counters.h")
 target_include_directories(foundation PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_definitions(foundation PRIVATE "MECHCONTROL_VERSION=\"${PROJECT_VERSION}\"")
-target_link_libraries(foundation PUBLIC advapi32 windowsapp ec winhttp)
+target_link_libraries(foundation PUBLIC advapi32 windowsapp ec winhttp wbemuuid ole32 oleaut32)
 add_executable(MechControl WIN32 src/ui.cpp src/fan_chart.cpp src/theme.cpp src/page.cpp src/gpu_keepawake.cpp src/vf_tab.cpp src/vf_chart.cpp
   src/vf_numbers.cpp resources/app.rc
   "${CMAKE_CURRENT_BINARY_DIR}/counters.rc")

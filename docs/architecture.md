@@ -198,6 +198,11 @@ detached thread through WinHTTP (delay-loaded, with 15 s timeouts). The thread p
 `Delivery`, which drops a reply that comes after shutdown, so nothing waits for it. The UI compares
 the tag with `MECHCONTROL_VERSION` from CMake and, for an automatic check, shows a tray balloon once
 per newer version. Clicking the balloon opens the About tab. Pre-release tags never match.
+`perf_key.*` is the performance key. With activation set, the EC raises WMI event `0xB0`
+(`AcpiTest_EventULong`) instead of changing a mode, as for the OEM service, which cycles its modes on it.
+A detached thread waits for that event in WMI, without polling, and posts each press through `Delivery`.
+The UI loads the next saved slot of 3, 4 and 5 after the selected one, through the same preflight as a
+click, and shows a tray balloon as it starts. A press while an operation runs is dropped.
 `peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. The keyboard is the
 first usage-1 ITE controller that is not one of the OEM app's light-bar products, some of which
 also report usage 1. A single-zone RGB
