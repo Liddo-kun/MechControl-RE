@@ -1,5 +1,6 @@
 #include "controller.h"
 #include <algorithm>
+#include <utility>
 
 namespace mech {
 using namespace config;
@@ -52,6 +53,10 @@ void Controller::nvidia_work(const std::function<void()>& work) {
     nvidia_busy_ = true;
     auto complete = [&] {
         nvidia_busy_ = false;
+        if (auto wakes = std::exchange(nv::Api::wakes, 0u))
+            diagnostic_("NVIDIA GPU was powered down; powered up " +
+                        (wakes > 1 ? std::to_string(wakes) + " times " : std::string()) + "in " +
+                        std::to_string(std::exchange(nv::Api::wake_ms, 0u)) + " ms");
         if (nvidia_) {
             gpu_unlocked_ = nvidia_->enabled;
             gpu_driver_uncertain_ = nvidia_->uncertain;
