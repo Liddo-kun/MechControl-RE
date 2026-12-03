@@ -1,6 +1,5 @@
 #include "nvidia.h"
 #include <algorithm>
-#include <chrono>
 #include <cstring>
 #include <stdexcept>
 #include <windows.h>
@@ -83,12 +82,10 @@ struct Api::Native {
     // Dynamic display mode the driver powers it down again about 250 ms after the last call
     // (re/advanced-optimus/scripts/nv_sleep_probe.ps1, 2026-11-28).
     void power_up() {
-        auto start = std::chrono::steady_clock::now();
+        auto start = GetTickCount64();
         auto thermal = packet(68, 0x20044);
         resolve<int(__cdecl*)(void*, int, void*)>(0xe3640a56)(gpu, 15, thermal.data());
-        using namespace std::chrono;
-        ++Api::wakes;
-        Api::wake_ms += unsigned(duration_cast<milliseconds>(steady_clock::now() - start).count());
+        Api::wake_ms += unsigned(GetTickCount64() - start);
     }
     uint32_t enforced(void* device) {
         uint32_t value = 0;

@@ -102,8 +102,8 @@ public:
     // Set while a command the user started runs: NVIDIA work then wakes a GPU that Windows powered down. Automatic
     // work leaves it down, because waking it soon after a power-down can lose the display (gpu_keepawake.cpp).
     static inline bool wake = false;
-    // The power-ups made since the controller last logged them, and the milliseconds they took together.
-    static inline unsigned wakes = 0, wake_ms = 0;
+    // The milliseconds that power-ups took since the controller last logged them.
+    static inline unsigned wake_ms = 0;
     void power_up();
     Identity identity;
     void reinitialize();
