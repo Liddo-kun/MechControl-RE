@@ -497,11 +497,6 @@ struct Controller::StepTimes {
 };
 std::vector<std::string> Controller::start() {
     std::vector<std::string> init_errors;
-    // Windows can take most of a second to say whether local dimming exists. The question reaches neither the EC
-    // nor a driver, so it is asked beside EC initialization and its pauses.
-    bool dimming = false;
-    std::jthread dimming_query;
-    if (peripheral_hardware_) dimming_query = std::jthread([&] { dimming = local_dimming_available(); });
     // As in the source, a missing acknowledgement is only a warning here; the watchdog retries it.
     {
         Raised scope(recovering_);
@@ -587,8 +582,7 @@ std::vector<std::string> Controller::start() {
                         ? "[Voltage offset] BIOS request " + std::to_string(-voltage_.millivolts) +
                               " mV, range 0 to -" + std::to_string(voltage_.max) + " mV"
                         : "[Voltage offset] Not offered: " + voltage_.unavailable);
-        dimming_query.join();
-        dimming_available_ = dimming;
+        run_blocking_([&] { dimming_available_ = local_dimming_available(); });
         diagnostic_(std::string("Local dimming WMI ") + (dimming_available_ ? "available" : "unavailable"));
         if (session_.hardware.liquid_cooling())
             cooler_ = std::make_unique<Cooler>(store_, diagnostic_, Cooler::Resolver{}, cooler_delivery_);
