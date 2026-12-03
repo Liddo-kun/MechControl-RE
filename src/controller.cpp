@@ -498,11 +498,6 @@ struct Controller::StepTimes {
 };
 std::vector<std::string> Controller::start() {
     std::vector<std::string> init_errors;
-    // Windows can take most of a second to say whether local dimming exists. The question reaches neither the EC
-    // nor a driver, so it is asked beside EC initialization and its pauses.
-    bool dimming = false;
-    std::jthread dimming_query;
-    if (peripheral_hardware_) dimming_query = std::jthread([&] { dimming = local_dimming_available(); });
     // As in the source, a missing acknowledgement is only a warning here; the watchdog retries it.
     {
         Raised scope(recovering_);
@@ -590,8 +585,7 @@ std::vector<std::string> Controller::start() {
                         : "[Voltage offset] Not offered: " + voltage_.unavailable);
         // Local dimming drives a Mini-LED panel's zones, so a panel whose EDID says OLED gets none.
         run_blocking_([&] { panel_oled_ = optimus::oled(optimus::read_panel_edid()); });
-        dimming_query.join();
-        dimming_available_ = dimming && !panel_oled_;
+        if (!panel_oled_) run_blocking_([&] { dimming_available_ = local_dimming_available(); });
         diagnostic_(panel_oled_
                         ? std::string("Local dimming not offered: the panel's EDID says OLED")
                         : std::string("Local dimming WMI ") + (dimming_available_ ? "available" : "unavailable"));

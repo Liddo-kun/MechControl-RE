@@ -26,8 +26,7 @@ failsafe (a new trip, or an EC re-activation while tripped, writes the EC holds 
 driver half and its verification follow when the driver is free), runs the lighting idle timer
 and reads telemetry. Everything else waits for the next ordinary tick: the resume settle, hold
 re-verification, slot re-apply after EC recovery, the delayed GPU check and linked fans. Other
-commands stay queued. One helper does not hold the worker: the startup WMI query whether local
-dimming exists runs beside EC initialization, since Windows can take most of a second to answer.
+commands stay queued.
 
 Controlling startup acquires `Global\MechControl` before log or hardware access.
 The optional named-pipe server submits to the same worker. It is compiled out by
