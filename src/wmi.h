@@ -5,7 +5,7 @@
 #include <winrt/base.h>
 #include <functional>
 
-// The BIOS's WMI methods in ROOT\WMI (local dimming, the EC backlight). Failures throw winrt::hresult_error.
+// The BIOS's WMI methods and events in ROOT\WMI. Failures throw winrt::hresult_error.
 namespace mech::wmi {
 using Microsoft::WRL::ComPtr;
 struct Com {

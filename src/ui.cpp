@@ -4,6 +4,7 @@
 #include "gpu_keepawake.h"
 #include "page.h"
 #include "update.h"
+#include "perf_key.h"
 #include "theme.h"
 #include "vf_tab.h"
 #ifdef MECHCONTROL_WITH_CLI
@@ -741,6 +742,9 @@ private:
                                    instance_, nullptr);
         for (UINT_PTR i = 0; i < std::size(liveTips); ++i)
             tip(i + 1, liveTips[i]); // Rectangles follow the painted table.
+        for (int slot : perf_key::slots)
+            addTip(tooltip_, window_, reinterpret_cast<UINT_PTR>(get(slotId + slot - 1)),
+                   L"The performance key loads the next saved profile of 3, 4 and 5.", TTF_IDISHWND);
         tip(reinterpret_cast<UINT_PTR>(get(dlppcId)), dlppcTip_ = dlppcTip(nullptr), TTF_IDISHWND);
         tip(reinterpret_cast<UINT_PTR>(get(bypassId)),
             L"Turns off on sleep, display off, AC loss, a failsafe trip and exit. Not saved.", TTF_IDISHWND);
@@ -867,6 +871,9 @@ private:
             panelMoved();
         }
         worker_ = std::make_unique<ControlWorker>(delivery_, log_, std::move(workerOptions_));
+#ifndef MECHCONTROL_PAGE_CHECK
+        perf_key::listen(delivery_);
+#endif
 #ifdef MECHCONTROL_WITH_CLI
         cli_ = std::make_unique<CliServer>(*worker_, log_);
 #endif
@@ -2245,6 +2252,27 @@ private:
             return;
         request(UiPreflight{{}, slot});
     }
+    // A press of the performance key loads the next saved profile of its slots, as a click on that profile would.
+    // A press while another operation runs is dropped. The tray tells at once; a failed load reports as a click's does.
+    void perfKey() {
+        if (busy_ || !state_.contains("slots")) {
+            log_.write("Performance key pressed while busy; ignored");
+            return;
+        }
+        std::array<bool, 5> saved{};
+        for (int i = 0; i < 5; ++i) saved[size_t(i)] = !emptySlot(i);
+        int slot = perf_key::next(target_, saved);
+        log_.write(slot ? "Performance key pressed; loading slot " + std::to_string(slot)
+                        : std::string("Performance key pressed; slots 3-5 are empty"));
+        if (!slot) {
+            balloon(L"No profile for the performance key",
+                    L"Save a profile in slot 3, 4 or 5. The key cycles through the saved ones.", NIIF_INFO);
+            return;
+        }
+        balloon(text(get(slotId + slot - 1)), L"Performance key: loading profile " + std::to_wstring(slot) + L".",
+                NIIF_INFO);
+        selectSlot(slot);
+    }
     void updateSlots() {
         if (!state_.contains("names")) return;
         for (int i = 0; i < 5; ++i) {
@@ -3516,6 +3544,14 @@ private:
                 updateResult(result);
                 continue;
             }
+            if (result.kind == ResultKind::perfKey) {
+                perfKey();
+                continue;
+            }
+            if (result.kind == ResultKind::perfKeyFailed) {
+                log_.write("Performance key unavailable: " + utf8(result.text));
+                continue;
+            }
             if (result.kind == ResultKind::warning) {
                 setStatus(L"EC initialization had errors; see mechcontrol.log.");
                 MessageBoxW(window_, result.text.c_str(), L"EC Init Warning", MB_OK | MB_ICONWARNING);
@@ -3745,7 +3781,9 @@ private:
         AppendMenuW(menu, MF_STRING, showId, L"Show");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
         for (int i = 0; i < 5; ++i) {
-            auto name = std::to_wstring(i + 1) + L": " + text(get(slotId + i)) + (emptySlot(i) ? L" (empty)" : L"");
+            bool key = std::ranges::find(perf_key::slots, i + 1) != perf_key::slots.end();
+            auto name = std::to_wstring(i + 1) + L": " + text(get(slotId + i)) + (emptySlot(i) ? L" (empty)" : L"") +
+                        (key ? L"\tPerformance key" : L"");
             AppendMenuW(menu, MF_STRING | (target_ == i + 1 ? MF_CHECKED : 0), slotId + i, name.c_str());
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);

@@ -22,6 +22,10 @@ light or dark app mode chosen in Windows' color settings. Settings, the five
 profile slots, lighting and cooler state and `mechcontrol.log` are kept next to the
 executable.
 
+The laptop's performance key loads the next saved profile of slots 3, 4 and 5, and the tray
+tells which one. Empty slots are skipped. Where the EC does not pass the
+key to Windows, it does nothing.
+
 To start MechControl at logon, create a Task Scheduler task for the full executable
 path that runs with highest privileges, has no execution time limit and is allowed
 on battery. The project page has a PowerShell command for this.
