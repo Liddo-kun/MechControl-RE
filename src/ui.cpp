@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -442,6 +443,8 @@ INT_PTR CALLBACK modelProcedure(HWND window, UINT message, WPARAM wp, LPARAM lp)
 }
 
 class Application {
+    using Clock = std::chrono::steady_clock;
+
 public:
     explicit Application(HINSTANCE instance, WorkerOptions options = {})
         : instance_(instance), log_(executable_directory() / L"mechcontrol.log"),
@@ -2236,7 +2239,7 @@ private:
         } else
             request(UiRead{page});
     }
-    void selectSlot(int slot) {
+    void selectSlot(int slot, Clock::time_point asked = Clock::now()) {
         if (busy_ || state_.empty()) return;
         if (!state_["slots"][slot - 1].get<bool>()) {
             target_ = slot;
@@ -2250,11 +2253,14 @@ private:
                 L"Loading a profile clears the thermal trip and reapplies that profile. Check your cooling. Continue?",
                 L"Thermal Failsafe Tripped"))
             return;
+        slotAsked_ = asked;
+        slotRequested_ = Clock::now();
         request(UiPreflight{{}, slot});
     }
     // A press of the performance key loads the next saved profile of its slots, as a click on that profile would.
     // A press while another operation runs is dropped. The tray tells at once; a failed load reports as a click's does.
     void perfKey() {
+        auto asked = Clock::now();
         if (busy_ || !state_.contains("slots")) {
             log_.write("Performance key pressed while busy; ignored");
             return;
@@ -2271,7 +2277,7 @@ private:
         }
         balloon(text(get(slotId + slot - 1)), L"Performance key: loading profile " + std::to_wstring(slot) + L".",
                 NIIF_INFO);
-        selectSlot(slot);
+        selectSlot(slot, asked);
     }
     void updateSlots() {
         if (!state_.contains("names")) return;
@@ -2365,6 +2371,7 @@ private:
         if (slot) {
             edited_.clear();
             target_ = 0;
+            slotPlanned_ = Clock::now();
             request(SlotLoad{slot});
         } else {
             eraseEdits(pl1Id, inputId);
@@ -3594,6 +3601,18 @@ private:
                         else
                             configurationWarning_.clear();
                     }
+                    if (operation_ && std::holds_alternative<SlotLoad>(*operation_)) {
+                        // The controller logs the load's own steps; this adds what came before them.
+                        auto now = Clock::now();
+                        auto ms = [](Clock::duration d) {
+                            return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(d).count());
+                        };
+                        log_.write("Slot " + std::to_string(std::get<SlotLoad>(*operation_).slot) +
+                                   " load answered after " + ms(now - slotAsked_) +
+                                   " ms; per step: before the request " + ms(slotRequested_ - slotAsked_) +
+                                   ", preflight " + ms(slotPlanned_ - slotRequested_) + ", load " +
+                                   ms(now - slotPlanned_));
+                    }
                     if (vf_ && operation_ && std::holds_alternative<SlotLoad>(*operation_)) vf_->loaded();
                     if (vf_ && !r.code && operation_ && std::holds_alternative<SlotSave>(*operation_)) vf_->saved();
                     if (!r.code && operation_ && std::holds_alternative<ProtectionApply>(*operation_))
@@ -4053,6 +4072,8 @@ private:
          coolerConnected_ = false, coolerAvailable_ = false, fanEditQueued_ = false, powerRead_ = false;
     int target_ = 0;
     std::uint64_t sequence_ = 0, busySequence_ = 0;
+    // When a profile load was asked for, when its preflight was requested and when that was answered, for the log.
+    Clock::time_point slotAsked_, slotRequested_, slotPlanned_;
     ULONGLONG lastError_ = 0;
     Json state_ = Json::object(), peripheralState_ = Json::object(), identity_, gpuTelemetry_, live_, gpuBudget_,
          devices_ = Json::array();
