@@ -248,7 +248,9 @@ per newer version. Clicking the balloon opens the About tab. Pre-release tags ne
 A detached thread waits for that event in WMI, without polling, and posts each press through `Delivery`.
 The UI loads the next saved slot of 3, 4 and 5 after the selected one, through the same preflight as a
 click, and shows a tray balloon as it starts. A press while an operation runs is dropped.
-`peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. A single-zone RGB
+`peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. The keyboard is the
+first usage-1 ITE controller that is not one of the OEM app's light-bar products, some of which
+also report usage 1. A single-zone RGB
 keyboard has no HID controller; where EC support byte 2 reports one, its zone is written through
 the EC instead. Before lighting it the app turns on China mode, which lets the host set the
 color, if the EC has not yet done so on an Fn key. What the EC holds replaces the saved intent before that is shown, captured

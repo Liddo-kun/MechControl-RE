@@ -96,8 +96,11 @@ bool Lighting::open_device() {
     struct Controller {
         std::wstring path;
         USHORT usage;
-        bool per_key;
+        bool per_key, light_bar;
     };
+    // The OEM app's light-bar products (ITE_SPEC LBPIDList). Some report usage 1, as keyboards do, so a machine
+    // can show two usage-1 controllers.
+    constexpr USHORT light_bar_products[]{0x7000, 0x7001, 0x6005, 0x6008, 0x6010};
     std::vector<Controller> paths;
     std::string probes;
     int found = 0;
@@ -140,8 +143,11 @@ bool Lighting::open_device() {
             if (status == HIDP_STATUS_SUCCESS && caps.FeatureReportByteLength == 9) {
                 // The one ITE 8291 the Linux drivers agree takes a color for each key (re/register_reference.md 7.1).
                 bool per_key = id.ProductID == 0xCE00 && id.VersionNumber == 3 && caps.OutputReportByteLength == 65;
-                paths.push_back({path, caps.Usage, per_key});
-                probes += per_key ? " -> per-key lighting controller" : " -> lighting controller";
+                bool light_bar = std::ranges::find(light_bar_products, id.ProductID) != std::end(light_bar_products);
+                paths.push_back({path, caps.Usage, per_key, light_bar});
+                probes += per_key     ? " -> per-key lighting controller"
+                          : light_bar ? " -> light-bar controller"
+                                      : " -> lighting controller";
             }
         }
     }
@@ -155,10 +161,11 @@ bool Lighting::open_device() {
             handles_[z] =
                 Handle(CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 3, nullptr, OPEN_EXISTING, 0, nullptr));
     };
-    auto kb = std::find_if(paths.begin(), paths.end(), [](auto& p) { return p.usage == 1; });
+    // A light-bar product is never the keyboard, even with usage 1.
+    auto kb = std::find_if(paths.begin(), paths.end(), [](auto& p) { return p.usage == 1 && !p.light_bar; });
     auto bar = std::find_if(paths.begin(), paths.end(), [](auto& p) { return p.usage == 2; });
     per_key_ = false;
-    if (kb != paths.end() || bar != paths.end()) {
+    if (std::any_of(paths.begin(), paths.end(), [](auto& p) { return p.usage == 1 || p.usage == 2; })) {
         if (kb != paths.end()) {
             write(0, kb->path);
             per_key_ = kb->per_key && handles_[0];
