@@ -327,8 +327,9 @@ private:
     void dimming(bool);
     void explicit_apply(const std::function<void()>&);
     nv::ProfilePlan plan(const config::UserProfile&, bool automatic);
+    struct StepTimes;
     void load_slot(int, bool, bool preserve_protection = false);
-    void apply_profile(const config::UserProfile&, const nv::ProfilePlan&);
+    void apply_profile(const config::UserProfile&, const nv::ProfilePlan&, StepTimes&);
     config::UserProfile capture(int slot);
     std::string unsaved_groups(const config::UserProfile&) const;
     void fans(const config::FanSettings&);
@@ -356,7 +357,7 @@ private:
     cli::Reply cli(const std::vector<std::string>&);
     config::Json status();
     config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget();
-    void apply_slot(const config::UserProfile&, const nv::ProfilePlan&, int, bool, bool);
+    void apply_slot(const config::UserProfile&, const nv::ProfilePlan&, int, bool, bool, StepTimes&);
     bool gpu_extend() const;
     int gpu_min() const;
     int gpu_max() const;

@@ -1,6 +1,7 @@
 #include "controller.h"
 #include "config_text.h"
 #include <algorithm>
+#include <chrono>
 #include <climits>
 #include <cmath>
 #include <thread>
@@ -473,6 +474,20 @@ bool Controller::recover(const char* reason) {
     watchdog_ = GetTickCount64() + 30000;
     return true;
 }
+// What a slot application spent on each step, in milliseconds, for the log. A step the slot skips shows 0.
+struct Controller::StepTimes {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start = Clock::now(), last = start;
+    std::string text;
+    static std::string ms(Clock::duration d) {
+        return std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(d).count());
+    }
+    void done(const char* step) {
+        auto now = Clock::now();
+        text += (text.empty() ? "" : ", ") + std::string(step) + " " + ms(now - last);
+        last = now;
+    }
+};
 std::vector<std::string> Controller::start() {
     std::vector<std::string> init_errors;
     // As in the source, a missing acknowledgement is only a warning here; the watchdog retries it.
@@ -590,6 +605,7 @@ std::vector<std::string> Controller::start() {
     int slot = store_.settings().last_slot;
     std::optional<UserProfile> startup;
     nv::ProfilePlan gpu_plan_value;
+    StepTimes times;
     if (slot) try {
             startup = store_.load(slot);
             if (startup) gpu_plan_value = plan(*startup, true);
@@ -597,9 +613,10 @@ std::vector<std::string> Controller::start() {
             startup.reset();
             diagnostic_(std::string("Startup profile preflight refused: ") + ex.what());
         }
+    times.done("plan");
     thermal_->enforce(); // Recovered obligations precede all automatic normal settings.
     if (startup) try {
-            apply_slot(*startup, gpu_plan_value, slot, false, false);
+            apply_slot(*startup, gpu_plan_value, slot, false, false, times);
         } catch (const std::exception& ex) {
             startup.reset();
             diagnostic_(std::string("Startup profile not applied: ") + ex.what());
@@ -667,11 +684,13 @@ nv::ProfilePlan Controller::plan(const UserProfile& profile, bool automatic) {
     for (auto w : writes) session_.guard->admit(w.address);
     return gpu_value;
 }
-void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan& gpu_value) {
+void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan& gpu_value, StepTimes& times) {
     auto& p = session_.profile;
     bool gpu_saved = features_.gpu_power() && profile.gpu, fan_saved = features_.fan_control() && profile.fan;
     if (gpu_saved) configure_gpu(gpu_value); // Driver ceilings/currents precede other feature writes.
+    times.done("GPU limits");
     if (fan_saved && curves_supported()) fans(*profile.fan);
+    times.done("fan curves");
     if (features_.cpu_power() && profile.cpu) {
         if (thermal_->holds(Cpu)) {
             if (!thermal_->verified(Cpu) || !matches(Cpu)) emergency(Cpu);
@@ -681,24 +700,28 @@ void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan
             batch(w);
         }
     }
+    times.done("CPU power");
     if (gpu_saved) {
         auto g = gpu_value.settings;
         if (thermal_->holds(Gpu)) {
             if (!thermal_->verified(Gpu) || !matches(Gpu)) emergency(Gpu);
         } else
             apply_gpu(g);
+        times.done("GPU power");
         // Driver-only and independent of the rest of the slot, so a failure is logged like a peripheral's.
         if (g.temp_target) try {
                 apply_temp_target(*g.temp_target);
             } catch (const std::exception& e) {
                 diagnostic_(std::string("Slot GPU temperature target not applied: ") + e.what());
             }
+        times.done("GPU temperature target");
         if (!g.vf_curve.is_null()) try {
                 apply_vf(nv::vf::curve_from_json(g.vf_curve.at("curve")), "Slot V/F curve applied");
                 vf_tune_ = g.vf_curve.value("tune", Json());
             } catch (const std::exception& e) {
                 diagnostic_(std::string("Slot V/F curve not applied: ") + e.what());
             }
+        times.done("V/F curve");
     }
     if (fan_saved) {
         boost(profile.fan->boost);
@@ -707,31 +730,37 @@ void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan
     if (features_.battery() && profile.battery) battery(profile.battery->mode);
     if (session_.hardware.liquid_cooling() && profile.liquid_cooler_connected != cooler_flag_)
         cooler_flag(profile.liquid_cooler_connected);
+    times.done("other EC settings");
     // Peripheral failures are independent and log-only, as in the source.
     if (lighting_) lighting_->apply(*profile.lighting);
+    times.done("lighting");
     if (peripheral_hardware_) try {
             dimming(profile.lighting->local_dimming);
         } catch (const std::exception& e) {
             diagnostic_(std::string("Slot local dimming failed: ") + e.what());
         }
+    times.done("local dimming");
     if (cooler_ && profile.cooler) cooler_->request({CoolerAction::apply, 0, *profile.cooler, false, false});
 }
 void Controller::load_slot(int slot, bool deliberate, bool preserve) {
+    StepTimes times;
     auto profile = store_.load(slot);
     if (!profile) throw std::runtime_error("Slot is empty");
     auto gpu_value = plan(*profile, !deliberate); // Complete enabled plans before release, curves, or unrelated writes.
-    apply_slot(*profile, gpu_value, slot, deliberate, preserve);
+    times.done("plan");
+    apply_slot(*profile, gpu_value, slot, deliberate, preserve, times);
 }
 void Controller::apply_slot(const UserProfile& profile, const nv::ProfilePlan& gpu_value, int slot, bool deliberate,
-                            bool preserve) {
+                            bool preserve, StepTimes& times) {
     if (deliberate) thermal_->release(); // A failed durable release cannot authorize any normal write.
     if (!preserve) thermal_->configure(*profile.protection);
     active_slot_ = 0;
     saved_profile_.reset();
     thermal_->check_before_apply();
     if (deliberate && thermal_->tripped()) throw std::runtime_error("Failsafe tripped before profile apply");
+    times.done("thermal protection");
     try {
-        apply_profile(profile, gpu_value);
+        apply_profile(profile, gpu_value, times);
     } catch (...) {
         thermal_->enforce();
         throw;
@@ -744,6 +773,8 @@ void Controller::apply_slot(const UserProfile& profile, const nv::ProfilePlan& g
     diagnostic_("Slot " + std::to_string(slot) +
                 " applied; peripheral failures are logged independently; BLE completion is asynchronous" +
                 (unsaved.empty() ? "" : "; not saved in this slot, left unchanged: " + unsaved));
+    diagnostic_("Slot " + std::to_string(slot) + " took " + StepTimes::ms(StepTimes::Clock::now() - times.start) +
+                " ms; per step: " + times.text);
 }
 // The groups a slot does not hold although this run could apply them.
 std::string Controller::unsaved_groups(const UserProfile& profile) const {
