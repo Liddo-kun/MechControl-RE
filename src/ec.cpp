@@ -91,19 +91,19 @@ void WriteGuard::admit(int32_t address) const {
     if (!allow_.contains(address)) throw std::runtime_error("EC write address is not in the allowlist");
 }
 bool WriteGuard::verifies_same_address(int32_t a) const { return !unverifiable.contains(a) && !redirects_.contains(a); }
-// Reads a redirect's readback 450, 650, 1000 and 1500 ms after the write, of which `elapsed` ms have passed.
+// Whether a redirect's readback shows the value. The EC updates it on its own cycle, so it is read from 450 ms after
+// the write, of which `elapsed` ms have passed, and then every 50 ms until 1500 ms after it.
 bool WriteGuard::redirected(const config::Redirect& r, uint8_t value, unsigned elapsed) {
     uint8_t mask = (r.transform == "direct" || r.transform == "inverted_offset") ? 127 : 255;
-    constexpr unsigned times[]{450, 650, 1000, 1500};
-    for (size_t i = 0; i < std::size(times); ++i) {
-        if (i + 1 < std::size(times) && times[i + 1] <= elapsed) continue; // The read after this one is due too.
-        if (times[i] > elapsed) {
-            wait_(times[i] - elapsed);
-            elapsed = times[i];
-        }
-        if ((ec_.read(config::hex(r.read_addr)) & mask) == (value & mask)) return true;
+    if (elapsed < 450) {
+        wait_(450 - elapsed);
+        elapsed = 450;
     }
-    return false;
+    for (;; elapsed += 50) {
+        if ((ec_.read(config::hex(r.read_addr)) & mask) == (value & mask)) return true;
+        if (elapsed >= 1500) return false;
+        wait_(50);
+    }
 }
 void WriteGuard::write_verify(int32_t address, uint8_t value) {
     ec_.write(address, value);
