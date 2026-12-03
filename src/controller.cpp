@@ -311,6 +311,13 @@ void Controller::batch(const std::vector<EcWrite>& writes) {
     if (epoch != epoch_)
         throw std::runtime_error("EC reactivated during application; complete group must be reapplied");
 }
+// Verifies what a batch left owed under WriteGuard::deferred.
+void Controller::settle() {
+    int epoch = epoch_;
+    session_.guard->settle();
+    if (epoch != epoch_)
+        throw std::runtime_error("EC reactivated during application; complete group must be reapplied");
+}
 void Controller::log_cpu(const std::vector<EcWrite>& w) { // PL1, PL2, PL4, temperature limit from cpu_writes.
     auto& p = session_.profile;
     bool direct = session_.profile.cpu_direct();
@@ -697,32 +704,47 @@ void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan
         } else {
             auto w = cpu_writes(p, *profile.cpu);
             log_cpu(w);
+            // The EC takes 450 ms or more to show the temperature limit. The GPU steps run in that time and
+            // settle() verifies it after them, so the driver calls are not held apart by that wait.
+            Raised defer(session_.guard->deferred);
             batch(w);
         }
     }
     times.done("CPU power");
-    if (gpu_saved) {
-        auto g = gpu_value.settings;
-        if (thermal_->holds(Gpu)) {
-            if (!thermal_->verified(Gpu) || !matches(Gpu)) emergency(Gpu);
-        } else
-            apply_gpu(g);
-        times.done("GPU power");
-        // Driver-only and independent of the rest of the slot, so a failure is logged like a peripheral's.
-        if (g.temp_target) try {
-                apply_temp_target(*g.temp_target);
-            } catch (const std::exception& e) {
-                diagnostic_(std::string("Slot GPU temperature target not applied: ") + e.what());
-            }
-        times.done("GPU temperature target");
-        if (!g.vf_curve.is_null()) try {
-                apply_vf(nv::vf::curve_from_json(g.vf_curve.at("curve")), "Slot V/F curve applied");
-                vf_tune_ = g.vf_curve.value("tune", Json());
-            } catch (const std::exception& e) {
-                diagnostic_(std::string("Slot V/F curve not applied: ") + e.what());
-            }
-        times.done("V/F curve");
+    try {
+        if (gpu_saved) {
+            auto g = gpu_value.settings;
+            if (thermal_->holds(Gpu)) {
+                if (!thermal_->verified(Gpu) || !matches(Gpu)) emergency(Gpu);
+            } else
+                apply_gpu(g);
+            times.done("GPU power");
+            // Driver-only and independent of the rest of the slot, so a failure is logged like a peripheral's.
+            if (g.temp_target) try {
+                    apply_temp_target(*g.temp_target);
+                } catch (const std::exception& e) {
+                    diagnostic_(std::string("Slot GPU temperature target not applied: ") + e.what());
+                }
+            times.done("GPU temperature target");
+            if (!g.vf_curve.is_null()) try {
+                    apply_vf(nv::vf::curve_from_json(g.vf_curve.at("curve")), "Slot V/F curve applied");
+                    vf_tune_ = g.vf_curve.value("tune", Json());
+                } catch (const std::exception& e) {
+                    diagnostic_(std::string("Slot V/F curve not applied: ") + e.what());
+                }
+            times.done("V/F curve");
+        }
+    } catch (...) {
+        // The GPU step's failure is the one to report; the limit is still verified.
+        try {
+            settle();
+        } catch (const std::exception& e) {
+            diagnostic_(std::string("CPU temperature limit not verified: ") + e.what());
+        }
+        throw;
     }
+    settle();
+    times.done("CPU limit check");
     if (fan_saved) {
         boost(profile.fan->boost);
         speed(profile.fan->switch_enabled, profile.fan->switch_ms);

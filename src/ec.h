@@ -1,6 +1,7 @@
 #pragma once
 #include "settings.h"
 #include "win_handle.h"
+#include <chrono>
 #include <span>
 
 namespace mech {
@@ -46,10 +47,22 @@ public:
     void bitfield(int32_t address, uint8_t mask, uint8_t value);
     // Preflight every address before any write. A driver failure is still a partial apply.
     void apply(std::span<const EcWrite> writes);
+    // A redirected write's readback follows the EC's polling cycle, 450 ms or more after the write. While this is
+    // raised such a write returns unverified, so that the caller can use that time, and settle() then verifies it
+    // on the same schedule, waiting only for what is left of it. A later write to the address replaces the
+    // verification that is owed.
+    bool deferred = false;
+    void settle();
     std::function<bool()> recover;
 
 private:
     void write_verify(int32_t address, uint8_t value);
+    bool redirected(const config::Redirect&, uint8_t value, unsigned elapsed);
+    struct Unsettled {
+        uint8_t value;
+        std::chrono::steady_clock::time_point written;
+    };
+    std::map<int32_t, Unsettled> unsettled_;
     EcTransport& ec_;
     bool read_only_, recovering_ = false;
     std::set<int> allow_;

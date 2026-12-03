@@ -65,7 +65,10 @@ some firmware clears, so the guard does not expect it to read back.
 
 `ec.*` and `ec_session.*` own the OEM transport, activation and central WriteGuard.
 The guard admits one fixed set of addresses on every model, plus the EC bypass
-register of a profile that declares it.
+register of a profile that declares it. The CPU temperature limit reads back at another
+address, 450 ms or more after the write. A slot load leaves that verification owed
+(`WriteGuard::deferred`), runs its GPU step in that time and then verifies
+(`settle`), on the same schedule and with the same recovery as a direct write.
 `controller*` coordinates power, fans, presets and partial outcomes. Each command in
 `ControlCommand` has one `run()` handler; `execute` adds the shared thermal check, failure
 text and partial-application accounting. Its `traits()` entry beside the command structs

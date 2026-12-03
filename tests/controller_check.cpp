@@ -74,7 +74,7 @@ public:
                     for (int base : {0xF00, 0xF30})
                         s_->bytes[base + i] = static_cast<uint8_t>(i < 10 ? 19 + i * 8 : 255);
         }
-        if (a == 0x786) s_->bytes[0x463] = static_cast<uint8_t>(words[1] & 127);
+        if (a == 0x786 && s_->ignore != a) s_->bytes[0x463] = static_cast<uint8_t>(words[1] & 127);
         return 0;
     }
     void reopen() override {}
@@ -1027,6 +1027,31 @@ void integration(const std::filesystem::path& root) {
     s->reads.clear();
     c.tick();
     check(s->reads[0x741] == 1, "settled resume and watchdog share one activation probe");
+}
+// A slot verifies its CPU temperature limit after the GPU step, which runs during the EC's readback delay.
+void deferred_cpu_limit(const std::filesystem::path& root) {
+    auto path = root / "deferred-cpu-limit";
+    Rig r(path);
+    auto& s = *r.state;
+    write_json(path / "userprofile_1.json", profile(), true);
+    auto wrote = [&](int address) {
+        return std::ranges::any_of(s.writes, [&](const auto& w) { return w.first == address; });
+    };
+    auto loaded = r.controller->execute(SlotLoad{1});
+    check(loaded.code == 0 && s.bytes[0x463] == 10 && s.reads[0x463] == 1 && wrote(0x744),
+          "a slot load reads the CPU temperature limit back once, with the GPU group written");
+    s.writes.clear();
+    s.ignore = 0x786; // The readback never shows the new limit.
+    s.bytes[0x463] = 20;
+    auto failed = r.controller->execute(SlotLoad{1});
+    check(failed.code == 1 && failed.partial && failed.text.find("verification failed") != std::string::npos &&
+              wrote(0x744),
+          "a CPU temperature limit that never reads back fails the slot load after its GPU step");
+    s.ignore.reset();
+    s.writes.clear();
+    s.reads.clear();
+    check(r.controller->execute(CpuApply{{100, 150, 200, 95}}).code == 0 && s.reads[0x463] == 1,
+          "a CPU apply outside a slot still verifies the limit with its own write");
 }
 void thermal(const std::filesystem::path& root) {
     auto path = root / "thermal";
@@ -2423,6 +2448,7 @@ int main(int argc, char** argv) {
         for (unsigned suffix = 1; !std::filesystem::create_directory(root); ++suffix)
             root = base / (stem + "-" + std::to_string(suffix));
         integration(root);
+        deferred_cpu_limit(root);
         startup_degradation(root);
         gmxzgxx_firmware(root, true);
         gmxzgxx_firmware(root, false);

@@ -323,6 +323,7 @@ private:
     void poll_battery(ULONGLONG now);
     std::optional<Sensors> telemetry(ULONGLONG now, const Sensors& shared);
     void batch(const std::vector<EcWrite>&);
+    void settle();
     void log_cpu(const std::vector<EcWrite>&);
     void dimming(bool);
     void explicit_apply(const std::function<void()>&);
