@@ -148,7 +148,17 @@ Applied write_offsets(Api& api, const Clock& c, const std::vector<int>& khz, std
     for (auto k : changed) put(b, 0x44 + c.index[k] * 0x24 + 0x14, uint32_t(khz[k]));
     for (auto k : memory) put(b, 0x44 + c.memory_index[k] * 0x24 + 0x14, uint32_t(*memory_khz));
     call(api, offsets_set_call, b, "Writing the curve offsets failed");
-    Sleep(300);
+    // The readback comes 300 ms after the write. Where Windows powers the idle GPU down, it is down again about
+    // 250 ms after the last call and the readback then waits 0.65 s for it. A command the user started (Api::wake)
+    // makes a small read every 100 ms instead; automatic work leaves the GPU to its power state.
+    for (int i = 0; i < 3; ++i) {
+        Sleep(100);
+        if (Api::wake && i < 2) try {
+                auto domains = packet(0x928, version(0x928, 1));
+                api.call(domains_call, domains);
+            } catch (const std::exception&) {
+            }
+    }
     auto after = read_clock(api);
     std::vector<size_t> bad;
     for (size_t k = 0; k < khz.size(); ++k)
