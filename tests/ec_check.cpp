@@ -206,6 +206,47 @@ void abi_and_guard() {
     s->calls.clear();
     g.write(0x786, 0x8A);
     require(s->bytes[0x463] == 10, "warm readback commit bit masking retained");
+    auto deferred_write = [&](uint8_t value) {
+        Raised defer(g.deferred);
+        g.write(0x786, value);
+    };
+    delays.clear();
+    s->calls.clear();
+    deferred_write(0x8C);
+    require(delays.empty() && s->calls.size() == 1, "a deferred redirect write neither waits nor reads back");
+    g.settle();
+    require(delays.size() == 1 && delays[0] > 300 && delays[0] <= 450 && s->calls.size() == 2,
+            "settling waits out the rest of the first readback delay and reads back once");
+    g.settle();
+    require(s->calls.size() == 2, "nothing is owed after settling");
+    deferred_write(0x8C);
+    g.write(0x786, 0x8A);
+    delays.clear();
+    s->calls.clear();
+    g.settle();
+    require(delays.empty() && s->calls.empty(), "a later write to the address replaces the verification owed");
+    deferred_write(0x8C);
+    Sleep(500);
+    s->calls.clear();
+    g.settle();
+    require(delays.empty() && s->calls.size() == 1, "settling does not wait again for time that has passed");
+    s->ignored.insert(0x786);
+    deferred_write(0x8D);
+    refuses([&] { g.settle(); }, "a deferred mismatch fails when it is settled");
+    require(delays.size() == 4 && delays[1] == 200 && delays[2] == 350 && delays[3] == 500,
+            "a deferred mismatch keeps the bounded backoff");
+    deferred_write(0x8D);
+    g.recover = [&] {
+        ++recovery;
+        s->ignored.erase(0x786);
+        return true;
+    };
+    s->calls.clear();
+    g.settle();
+    require(recovery == 4 && writes(*s) == std::vector<std::pair<int32_t, int32_t>>{{0x786, 0x8D}} &&
+                s->bytes[0x463] == 0x0D,
+            "a deferred mismatch recovers and writes again, as a direct one does");
+    g.recover = {};
     s->redirect_high = true;
     g.write(0x786, 0x8B);
     require(s->bytes[0x463] == 0x8B, "cold readback may retain commit bit");
