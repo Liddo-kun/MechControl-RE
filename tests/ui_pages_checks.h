@@ -406,15 +406,13 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     auto vfButton = [&](const wchar_t* title) { return FindWindowExW(vfRoot, nullptr, L"Button", title); };
     auto afterburner = FindWindowExW(vfPanel, nullptr, TRACKBAR_CLASSW, L"Afterburner Style OC"),
          memory = FindWindowExW(vfPanel, nullptr, TRACKBAR_CLASSW, L"Memory OC");
-    auto slowCheck = FindWindowExW(vfPanel, nullptr, L"Button", L"Disable slow curve (written with Apply)");
     // Opened with no curve written this run, the tab takes the offsets another tool left on the GPU (the fixture's
     // +30 MHz at every point, +45 at one, +250 MHz memory), the chart says so, and Save stores them as they are.
-    // Restore stock then shows stock, and Reset all the tab's own start with the slow curve disabled.
+    // Restore stock then shows stock, and so does Reset all.
     check(SendMessageW(afterburner, TBM_GETPOS, 0, 0) == 1 && SendMessageW(memory, TBM_GETPOS, 0, 0) == 25 &&
               vfText().ends_with(L"\nExisting overclock detected\nCurrent Changes: Afterburner Style OC at 96 points + "
-                                 L"Memory OC +250 MHz") &&
-              slowCheck && Button_GetCheck(slowCheck) == BST_UNCHECKED,
-          "the tab opens with the GPU's point and memory offsets, the slow curve left on and the chart's notice");
+                                 L"Memory OC +250 MHz"),
+          "the tab opens with the GPU's point and memory offsets and the chart's notice");
     capture(L"vf-curve-found");
     target_ = 3;
     command(saveId, BN_CLICKED);
@@ -425,7 +423,7 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     check(found["curve"]["records"].empty() && found["curve"]["offsetsKhz"] == foundOffsets &&
               found["curve"]["memoryOffsetKhz"] == 250000 && found["tune"]["po"] == 30 &&
               found["tune"]["pp"] == mech::config::Json{{"90", 15.0}} && found["tune"]["mem"] == 250 &&
-              found["tune"]["keepSlow"] == true && vfText().find(L"Existing overclock detected") == std::wstring::npos,
+              !found["tune"].contains("keepSlow") && vfText().find(L"Existing overclock detected") == std::wstring::npos,
           "Save stores the curve found on the GPU as it is, with its tune, and the notice goes");
     // Beside the status, what the loaded profile holds where that is not the curve on the GPU.
     wait([&] { return vfText().find(L"\nProfile has") == std::wstring::npos; });
@@ -441,13 +439,11 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     SendMessageW(vfRoot, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(vfButton(L"Restore stock")));
     vfWait(L"Applied to the GPU\nStock restored (");
     check(SendMessageW(afterburner, TBM_GETPOS, 0, 0) == 0 && SendMessageW(memory, TBM_GETPOS, 0, 0) == 0 &&
-              Button_GetCheck(slowCheck) == BST_UNCHECKED && vfText().ends_with(L"\nCurrent Changes: None"),
-          "Restore stock leaves stock on the GPU and in the tab, the slow curve on");
+              vfText().ends_with(L"\nCurrent Changes: None"),
+          "Restore stock leaves stock on the GPU and in the tab");
     yes();
     SendMessageW(vfRoot, WM_COMMAND, MAKEWPARAM(0, BN_CLICKED), reinterpret_cast<LPARAM>(vfButton(L"Reset all")));
-    check(Button_GetCheck(slowCheck) == BST_CHECKED && vfText().starts_with(L"Unapplied (currently stock)") &&
-              vfText().ends_with(L"\nCurrent Changes: Slow curve disabled only"),
-          "Reset all starts from stock with the slow curve disabled");
+    check(vfText().ends_with(L"\nCurrent Changes: None"), "Reset all starts from stock");
     auto track = FindWindowExW(vfPanel, nullptr, TRACKBAR_CLASSW, L"Native VF Curve");
     SendMessageW(track, TBM_SETPOS, TRUE, 12);
     SendMessageW(vfPanel, WM_HSCROLL, MAKEWPARAM(TB_THUMBPOSITION, 12), reinterpret_cast<LPARAM>(track));

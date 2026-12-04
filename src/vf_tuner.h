@@ -5,7 +5,7 @@
 
 // The V/F curve tuner behind the V/F curve tab, from Jon's VFCURVE tools (vfe.py, vfe-ui.py and the calculation of
 // vfe-ui.html): the equation model and its evaluation, which equation is the clock curve at which point voltages, the
-// lines, cards, corrections and slow-curve switch of this chip, a tune (the tab's slider state) turned into equations
+// lines, cards, corrections and slow curve of this chip, a tune (the tab's slider state) turned into equations
 // and their control records, and the driver's rounding, never-falling and offset rules. Nothing here assumes one GPU's
 // equation numbers, point count, grid or chip value. Only the tab uses it.
 namespace mech::nv::vf {
@@ -42,6 +42,8 @@ struct Model {
     Bytes stock;                    // the control records E was read from
     Model(const Bytes& info, const Bytes& records, const Bytes& variable_info, const Bytes& variable_records);
     const Equation& at(const Equations&, int) const; // throws for an index outside the list
+    // A switch: it takes its `yes` side (the fast curve) from the voltage an equation gives, the switch voltage, and
+    // its `no` side (the slow curve) below it.
     bool is_switch(const Equation&) const;
     std::vector<int> kids(const Equation&) const;
     std::set<int> tree(int root) const;
@@ -55,8 +57,10 @@ struct Model {
 // depend on the voltage: those are worked out once and kept, with the variables, while the temperature stays.
 class Env {
 public:
-    // `watch`, where given, has per equation its place in `watched` or -1.
-    Env(const Model&, const Equations&, double uv, double celsius, const std::vector<int>* watch = nullptr);
+    // `watch`, where given, has per equation its place in `watched` or -1. `side` 1 takes every switch's fast side
+    // and -1 its slow side, whatever the voltage: the fast and the slow curve alone.
+    Env(const Model&, const Equations&, double uv, double celsius, const std::vector<int>* watch = nullptr,
+        int side = 0);
     void voltage(double uv);
     double var(int);
     bool test(const Equation&, double crit);
@@ -77,6 +81,7 @@ private:
     double value(const Equation&, int i, std::vector<int>* path, std::vector<char>* seen);
     bool kept(int i); // equation i does not depend on the voltage and holds no watched equation
     const std::vector<int>* watch_;
+    int side_;
     double uv_, celsius_;
     int depth_ = 0;
     std::vector<double> value_;
@@ -88,9 +93,9 @@ private:
 // above that (2752.0 gives 2752.5 at 7.5 MHz steps; 2751.9 gives 2745).
 double to_step(double mhz, double step);
 // The clock curve: equation `root` at each point voltage, never falling (the driver gives a point that computes lower
-// the clock of the point before it), on the driver's steps.
+// the clock of the point before it), on the driver's steps. `side` as Env's.
 std::vector<double> curve(const Model&, const Equations&, int root, const std::vector<double>& uv, double celsius,
-                          double step);
+                          double step, int side = 0);
 // The driver's offset rule (measured): in whole MHz, the offset cut to a multiple of two steps plus the whole part
 // of one step if anything was cut, rounded down to a step, never falling.
 std::vector<double> with_offsets(const std::vector<double>& base, const std::vector<double>& offsets, double step);
@@ -122,7 +127,6 @@ struct Tune {
     std::map<std::string, Card> cards;    // by card id
     std::optional<double> floor, ceiling; // the clock equation's limits, where set
     std::map<std::string, bool> rules;    // corrections removed
-    bool keep_slow = false;               // the slow curve stays on: offsets alone, as another tool leaves the GPU
 };
 // One row of a line's table or of the structure table (vfe-ui.py chain_rows).
 struct Row {
@@ -141,7 +145,6 @@ struct Section {
     double lo = 0, hi = 0; // its voltage range (mV)
     std::vector<int> heads;
     std::string note;
-    int p0 = 0, p1 = 0;                                   // the points where its lines are evaluated
     std::vector<std::pair<int, std::vector<Row>>> chains; // per head
 };
 // A correction NVIDIA applies that the tab can remove (both limits of its equations become 0).
@@ -193,12 +196,16 @@ public:
     Model m;
     Meta meta;
     std::optional<int> main_channel; // the thermal channel most of its formulas use
-    // The equations Apply always writes to turn the slow curve off: true where the equation is the fixed part of a
-    // switch voltage, which becomes -1,000 mV; false where it is a switch that is made to compare with 0.
-    std::map<int, bool> switches;
-    std::string switch_text, switch_detail;
-    Equations fast;         // stock with the slow curve off
-    std::vector<int> heads; // main formulas: formulas without limits that are reached
+    // The clock equation has a switch: the clock is the slow curve below the switch voltage and the fast curve from it
+    // up. The GPU also keeps the slow curve at every voltage as its second curve, and at low power its clock is the
+    // second curve's (measured on an RTX 5090 Laptop GPU, VFCURVE notes.md). The slow curve's lines have cards of
+    // their own.
+    bool slow_curve = false;
+    // The second curve's equation, where the driver has one that is the slow curve alone with the clock equation's
+    // limits: Floor and Ceiling are written to both.
+    std::optional<int> second;
+    std::string switch_text; // where the switch voltage is; empty without a slow curve
+    std::vector<int> heads;  // main formulas: formulas without limits that are reached on the fast or the slow curve
     std::map<int, Slots> slots;
     std::vector<Section> sections;
     std::vector<Rule> rules;
@@ -209,10 +216,10 @@ public:
 
     int points() const { return int(meta.uv.size()); }
     double mv(int point) const { return meta.uv[point] / 1000; }
-    std::vector<double> curve(const Equations&, double celsius) const;
-    Calc calc(const Equations&, double celsius) const;
-    // Stock with the tune and the slow curve off, in the driver's 32-bit values. Throws for a value that cannot be
-    // written.
+    // `side` -1: the slow curve at every voltage.
+    std::vector<double> curve(const Equations&, double celsius, int side = 0) const;
+    Calc calc(const Equations&, double celsius, int side = 0) const;
+    // Stock with the tune, in the driver's 32-bit values. Throws for a value that cannot be written.
     Equations equations(const Tune&) const;
     std::vector<double> offsets(const Tune&) const; // MHz per point
     Curve compile(const Tune&, const Gpu&) const;
@@ -221,7 +228,8 @@ public:
     config::Json fields(const Equations&) const;
     Live live(const Bytes& records) const;
     Fit fit(const Equations&, const Points&) const;
-    // A tune saved by state(): version 2 on this GPU's cards and their ranges. Refuses anything else.
+    // A tune saved by state(): version 2 on cards of this GPU with their ranges; a card it does not name is at 0.
+    // Refuses anything else.
     Tune tune(const config::Json& state) const;
     config::Json state(const Tune&) const;
     // The tune of the offsets on the GPU (another tool's, such as MSI Afterburner's): Afterburner Style OC is the most
@@ -241,7 +249,6 @@ private:
     std::optional<std::pair<int, int>> chan_diff(int v) const;
     std::vector<Row> chain_rows(int head, const std::map<int, std::vector<bool>>& win,
                                 const std::map<int, std::vector<bool>>& vis) const;
-    void switch_off(Equations&) const;
     void discover();
     void find_rules();
     void form_names();

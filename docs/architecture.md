@@ -154,8 +154,12 @@ stock records are kept per GPU, VBIOS, driver and equation list at
 `%ProgramData%/MechControl/VfCurve`. A GPU restart puts the driver's equations back to stock and
 every offset to 0 (measured), so a curve must be applied again after one. The tuner
 (`vf_model.cpp`, `vf_tuner.*`, also in `ec`) is Jon's VFCURVE tool in C++: it finds the clock
-equation, its lines, corrections and slow-curve switch on the running chip and turns a tune into
-such a curve. The worker runs it through two commands: `VfRead` reads the driver's equations and
+equation, the lines of its fast and slow curves and its corrections on the running chip and turns
+a tune into such a curve. The switch between the two curves is never written: the clock is the
+slow curve below the switch voltage, and the GPU keeps the slow curve at every voltage as its
+second curve, which its clock follows at low voltage (measured on an RTX 5090 Laptop GPU), so the
+slow curve's lines have cards of their own and Floor and Ceiling are written to both curves'
+equations. The worker runs it through two commands: `VfRead` reads the driver's equations and
 curve (and with `open` builds the tuner), and `VfApply` writes a curve, or stock without one,
 then reads back. Before any curve is written in a run, the first GPU status reads the offsets
 once (the status bar's notice), and an opening `VfRead` keeps the curve it finds on the GPU
@@ -170,7 +174,8 @@ while the window is hidden. A slider step paints the chart and the changed texts
 mouse move is taken: Windows paints only when no input waits, and in a fast drag the next move
 always does. The chart keeps its bitmap for half a second after its last repaint. Import and
 Export use the VFCURVE `vfe-tune.json` file; the tuner
-refuses a tune of another version or other cards instead of converting it. After a write that
+refuses a tune of another version or with other cards instead of converting it; a card the tune
+does not name is at 0. After a write that
 changed equations the driver serves a slower fallback curve for a few seconds, so the tab reads
 once more 5 s later and compares that with the calculation.
 A slot keeps a curve as `gpu.vfCurve`: the compiled curve (`vf::to_json`) and the tune it came

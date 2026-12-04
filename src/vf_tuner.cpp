@@ -1,13 +1,14 @@
 // The tuner: VFCURVE blackbox/vfe-ui.py and the calculation of vfe-ui.html.
 #include "vf_tuner.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 namespace mech::nv::vf {
 namespace {
-constexpr double off_uv = -1000000.0; // the fixed part of the switch voltage that turns the slow curve off
-constexpr double foot_slope = 12.0;   // MHz per mV: a line steeper than this where it sets the clock is the foot
-using Cells = std::vector<bool>;      // point x sample temperature
+constexpr double foot_slope = 12.0; // MHz per mV: a line steeper than this where it sets the clock is the foot
+// Point x sample temperature; with a slow curve the fast curve's cells, then as many of the slow curve's.
+using Cells = std::vector<bool>;
 using CellMap = std::map<int, Cells>;
 
 std::string g(double x) { // Python's format(x, "g")
@@ -45,59 +46,53 @@ Tuner::Tuner(Model model, Meta mt) : m(std::move(model)), meta(std::move(mt)) {
                 if (size_t(e.vars[j]) < m.V.size() && m.V[e.vars[j]].type == 8) ++channels[m.V[e.vars[j]].channel];
     for (auto [c, n] : channels)
         if (!main_channel || n > channels[*main_channel]) main_channel = c;
-    // How to use the fast curve at every voltage. A switch compares the point voltage with an equation (the switch
-    // voltage); its true branch is the fast curve. If the switch voltage starts with a fixed amount, that amount becomes
-    // -1,000 mV (tested on Jon's laptop); otherwise the compare is made against the constant 0 (not tested on hardware).
-    std::vector<std::string> how;
-    bool tested = true;
-    for (int i : tree_) {
-        auto& e = m.E[i];
-        if (!m.is_switch(e)) continue;
-        auto& b = m.at(m.E, e.refidx);
-        if (b.leaf() && b.lo == b.hi) {
-            switches[e.refidx] = true;
-            how.push_back("the fixed part of the switch voltage (equation " + text(e.refidx) + ") is set to " +
-                          g(off_uv / 1000) + " mV, so no point is below the switch voltage");
-        } else if (e.func == 1 || e.func == 2) {
-            switches[i] = false;
-            tested = false;
-            how.push_back("equation " + text(i) + " compares the voltage with 0 instead of the switch voltage");
-        } else
-            throw std::runtime_error("V/F equation " + text(i) + " is a switch this tab cannot turn off");
-    }
-    if (switches.empty())
-        switch_text = "No slow curve was found on this GPU; the curve is edited as it is.";
-    else {
-        switch_text =
-            std::string("Apply disables the slow curve, the lower curve NVIDIA switches to below the kink") +
-            (tested ? "." : " (by a kind of write that is untested).") +
-            " Untick to leave it on under an overclock found on the GPU; changing an equation ticks it again.";
-        switch_detail = "The slow curve is disabled like this: " + join(how, "; ") + ".";
-    }
-    fast = m.E;
-    switch_off(fast);
+    // The slow curve: what the clock equation's switches take below their voltage.
+    std::vector<int> switches;
+    std::set<int> slow;
+    for (int i : tree_)
+        if (m.is_switch(m.E[i])) {
+            switches.push_back(i);
+            slow.insert(m.E[i].no);
+        }
+    slow_curve = !switches.empty();
     discover();
     form_names();
+    if (slow_curve) {
+        // The second curve's equation: one that no other equation uses, over the slow curve and no switch.
+        std::set<int> used;
+        for (auto& e : m.E)
+            for (int k : m.kids(e)) used.insert(k);
+        auto& top = m.E[meta.root];
+        std::vector<int> seconds;
+        for (int i = 0; i < int(m.E.size()); ++i) {
+            if (i == meta.root || used.contains(i) || m.E[i].lo != top.lo || m.E[i].hi != top.hi) continue;
+            auto under = m.tree(i);
+            if (std::ranges::any_of(slow, [&](int k) { return under.contains(k); }) &&
+                std::ranges::none_of(switches, [&](int k) { return under.contains(k); }))
+                seconds.push_back(i);
+        }
+        if (seconds.size() == 1) second = seconds[0];
+        double lo = INFINITY, hi = -INFINITY;
+        for (int i : switches)
+            for (double celsius : ts_) {
+                double mv = Env(m, m.E, meta.uv[0], celsius).equ(m.E[i].refidx) / 1000;
+                lo = std::min(lo, mv);
+                hi = std::max(hi, mv);
+            }
+        auto range = g(std::round(lo)) + (std::round(hi) != std::round(lo) ? "-" + g(std::round(hi)) : "") + " mV";
+        switch_text = "The clock is the slow curve below the switch voltage (" + range +
+                      " on this GPU, by temperature) and the fast curve from it up. The small dots on the chart are "
+                      "the slow curve, which the GPU keeps as its second curve at every voltage.";
+    }
     if (meta.equal < 0.9 * points())
         refusal = "The calculation equals the driver's curve at only " + text(meta.equal) + " of " + text(points()) +
                   " points on this GPU, so the tab cannot be trusted here and writes nothing.";
 }
 
-void Tuner::switch_off(Equations& E) const {
-    for (auto [i, fixed] : switches) {
-        auto& e = E[i];
-        if (fixed)
-            e.lo = e.hi = off_uv;
-        else {
-            e.ref = e.refidx = 0;
-            e.crit = 0;
-        }
-    }
+std::vector<double> Tuner::curve(const Equations& E, double celsius, int side) const {
+    return vf::curve(m, E, meta.root, meta.uv, celsius, meta.step, side);
 }
-std::vector<double> Tuner::curve(const Equations& E, double celsius) const {
-    return vf::curve(m, E, meta.root, meta.uv, celsius, meta.step);
-}
-Calc Tuner::calc(const Equations& E, double celsius) const {
+Calc Tuner::calc(const Equations& E, double celsius, int side) const {
     Calc out;
     int n = points();
     std::vector<std::vector<std::optional<double>>*> lines; // as watched
@@ -107,7 +102,7 @@ Calc Tuner::calc(const Equations& E, double celsius) const {
     out.win.reserve(n);
     out.clock.reserve(n);
     auto& top = m.at(E, meta.root);
-    Env env(m, E, meta.uv[0], celsius, &watch_);
+    Env env(m, E, meta.uv[0], celsius, &watch_, side);
     std::vector<int> path;
     for (int p = 0; p < n; ++p) {
         env.voltage(meta.uv[p]);
@@ -144,15 +139,18 @@ std::vector<std::pair<std::string, std::string>> section_names(size_t n) {
 }
 
 std::string Tuner::span(const Cells& cells) const {
-    size_t nt = ts_.size();
-    std::vector<int> ps;
+    size_t nt = ts_.size(), block = points() * nt;
+    std::set<int> ps;
     std::set<size_t> ts;
+    bool fast = false, slow = false;
     for (size_t c = 0; c < cells.size(); ++c)
         if (cells[c]) {
-            if (ps.empty() || ps.back() != int(c / nt)) ps.push_back(int(c / nt));
+            ps.insert(int(c % block / nt));
             ts.insert(c % nt);
+            (c < block ? fast : slow) = true;
         }
-    auto v = g(mv(ps.front())) + (ps.size() > 1 ? "-" + g(mv(ps.back())) : "") + " mV";
+    auto v = g(mv(*ps.begin())) + (ps.size() > 1 ? "-" + g(mv(*ps.rbegin())) : "") + " mV";
+    if (slow_curve && fast != slow) v += fast ? " of the fast curve" : " of the slow curve";
     bool lo = *ts.begin() > 0, hi = *ts.rbegin() < nt - 1;
     double first = ts_[*ts.begin()], next = hi ? ts_[*ts.rbegin() + 1] : 0;
     return v + (lo && hi ? ", " + g(first) + " to " + g(next) + " °C"
@@ -186,14 +184,14 @@ std::string Tuner::varname(int v) const {
     return "variable " + text(v);
 }
 std::vector<Row> Tuner::chain_rows(int head, const CellMap& win, const CellMap& vis) const {
-    // The chain that starts at a head, with compares on chip values decided (on the fast curve).
+    // The chain that starts at a head, with compares on chip values decided.
     std::vector<Row> rows;
     std::map<int, std::set<int>> memo;
     std::set<int> seen;
     auto deps = [&](auto& self, int i) -> std::set<int> { // what the chain's value depends on
         if (auto it = memo.find(i); it != memo.end()) return it->second;
         memo[i] = {};
-        auto& e = m.at(fast, i);
+        auto& e = m.at(m.E, i);
         std::set<int> d;
         if (e.type == 1) d = m.sym.at(e.var);
         if (e.leaf() && e.lo != e.hi)
@@ -208,7 +206,7 @@ std::vector<Row> Tuner::chain_rows(int head, const CellMap& win, const CellMap& 
     static const char* nots[] = {"is not", "<", "<="};
     auto walk = [&](auto& self, int i, const std::string& when) -> void {
         while (i >= 0) {
-            auto& e = m.at(fast, i);
+            auto& e = m.at(m.E, i);
             if (e.leaf()) {
                 if (!(e.lo == e.hi && e.hi == 0) && seen.insert(i).second) {
                     Row r{i, "leaf", when};
@@ -227,7 +225,7 @@ std::vector<Row> Tuner::chain_rows(int head, const CellMap& win, const CellMap& 
                     dv.insert(s.begin(), s.end());
                 }
                 if (dv.empty()) { // decided by chip values
-                    Env env(m, fast, meta.uv[0], 0.0);
+                    Env env(m, m.E, meta.uv[0], 0.0);
                     double crit = e.ref ? env.equ(e.refidx) : e.crit;
                     self(self, env.test(e, crit) ? e.yes : e.no, when);
                 } else {
@@ -269,7 +267,7 @@ void Tuner::discover() {
     std::set<double> t;
     for (int x = -5; x < 106; x += 5) t.insert(x);
     for (int i : tree_) {
-        auto& e = fast[i];
+        auto& e = m.E[i];
         if (e.type != 1 || e.ref) continue;
         auto& s = m.sym.at(e.var);
         if (s.size() != 1 || s.contains(voltage)) continue;
@@ -278,31 +276,32 @@ void Tuner::discover() {
     }
     ts_.assign(t.begin(), t.end());
     int n = points();
-    size_t nt = ts_.size(), cells = size_t(n) * nt;
+    size_t nt = ts_.size(), block = size_t(n) * nt, cells = block * (slow_curve ? 2 : 1);
     CellMap vis, win, nodes;
     auto mark = [&](CellMap& map, int i, size_t c) {
         auto& v = map[i];
         if (v.empty()) v.assign(cells, false);
         v[c] = true;
     };
-    std::vector<char> seen(fast.size());
+    std::vector<char> seen(m.E.size());
     std::vector<int> path;
-    for (size_t ti = 0; ti < nt; ++ti) {
-        Env env(m, fast, meta.uv[0], ts_[ti]);
-        for (int p = 0; p < n; ++p) {
-            std::ranges::fill(seen, char(0));
-            path.clear();
-            env.voltage(meta.uv[p]);
-            env.equ(meta.root, &path, &seen);
-            size_t c = size_t(p) * nt + ti;
-            for (int i = 0; i < int(seen.size()); ++i)
-                if (seen[i]) mark(fast[i].leaf() ? vis : nodes, i, c);
-            for (int i : path) mark(win, i, c);
+    for (int side : slow_curve ? std::vector{1, -1} : std::vector{0})
+        for (size_t ti = 0; ti < nt; ++ti) {
+            Env env(m, m.E, meta.uv[0], ts_[ti], nullptr, side);
+            for (int p = 0; p < n; ++p) {
+                std::ranges::fill(seen, char(0));
+                path.clear();
+                env.voltage(meta.uv[p]);
+                env.equ(meta.root, &path, &seen);
+                size_t c = (side < 0 ? block : 0) + size_t(p) * nt + ti;
+                for (int i = 0; i < int(seen.size()); ++i)
+                    if (seen[i]) mark(m.E[i].leaf() ? vis : nodes, i, c);
+                for (int i : path) mark(win, i, c);
+            }
         }
-    }
     auto each = [&](const Cells& cs, auto f) {
         for (size_t c = 0; c < cs.size(); ++c)
-            if (cs[c]) f(int(c / nt), ts_[c % nt], c);
+            if (cs[c]) f(int(c % block / nt), ts_[c % nt], c);
     };
     for (auto& [i, cs] : vis)
         if (auto& e = m.E[i]; e.leaf() && e.lo <= -unbounded && e.hi >= unbounded) heads.push_back(i);
@@ -339,7 +338,7 @@ void Tuner::discover() {
     std::map<size_t, int> cellwin;
     for (int h : heads)
         if (win.contains(h)) each(win[h], [&](int, double, size_t c) { cellwin[c] = h; });
-    auto chain = [&](int h, int p, double celsius) { return Env(m, fast, meta.uv[p], celsius).equ(h); };
+    auto chain = [&](int h, int p, double celsius) { return Env(m, m.E, meta.uv[p], celsius).equ(h); };
     auto rng = [&](const std::vector<int>& ps) {
         return std::pair(mv(*std::ranges::min_element(ps)), mv(*std::ranges::max_element(ps)));
     };
@@ -360,9 +359,13 @@ void Tuner::discover() {
         std::sort(sl.begin(), sl.end());
         if (!sl.empty()) slope[h] = sl[sl.size() / 2];
     }
-    std::vector<int> winning, foot, main, standby;
+    // A line that sets the slow curve alone is a line of the slow curve.
+    std::vector<int> winning, foot, main, slow, standby;
     for (int h : heads) (win.contains(h) ? winning : standby).push_back(h);
-    for (int h : winning) (slope[h] && *slope[h] > foot_slope ? foot : main).push_back(h);
+    for (int h : winning) {
+        bool fast = std::find(win[h].begin(), win[h].begin() + block, true) != win[h].begin() + block;
+        (slope[h] && *slope[h] > foot_slope ? foot : fast ? main : slow).push_back(h);
+    }
     if (main.empty()) std::swap(main, foot);
     std::map<int, std::optional<int>> partner;
     std::map<int, std::pair<double, double>> gap;
@@ -391,7 +394,7 @@ void Tuner::discover() {
         gap[h] = {std::floor(*std::ranges::min_element(best->second) / 10) * 10,
                   std::ceil(*std::ranges::max_element(best->second) / 10) * 10};
     }
-    auto second = [&](int h) {
+    auto second_line = [&](int h) {
         std::string s;
         for (int x : standby)
             if (partner[x] == h)
@@ -410,28 +413,31 @@ void Tuner::discover() {
         std::vector<std::string> at;
         for (int h : foot) at.push_back(text(h) + " at " + span(win[h]));
         s.note = "Steep lines that cut the curve off at low voltage: " + join(at, "; ") + ".";
-        for (int h : foot) s.note += second(h);
+        for (int h : foot) s.note += second_line(h);
         sections.push_back(s);
     }
-    std::ranges::stable_sort(main, [&](int a, int b) { return rng(points_of(win[a])) < rng(points_of(win[b])); });
-    auto names = section_names(main.size());
-    for (size_t k = 0; k < main.size(); ++k) {
-        int h = main[k];
-        Section s{names[k].first, names[k].second};
-        // The card's voltage range: where the line is evaluated and a line outside the foot sets the clock. Two lines
-        // that share a voltage segment (the clock is the lower one) get the same range.
-        std::vector<int> ps;
-        each(vis[h], [&](int p, double, size_t c) {
-            if (auto w = cellwin.find(c); w != cellwin.end() && contains(main, w->second)) ps.push_back(p);
-        });
-        if (ps.empty())
-            throw std::runtime_error("Main formula " + text(h) + " sets the clock nowhere outside the foot");
-        std::tie(s.lo, s.hi) = rng(ps);
-        s.heads = {h};
-        for (int x : standby)
-            if (partner[x] == h) s.heads.push_back(x);
-        s.note = "Stock: " + text(h) + " sets the clock at " + span(win[h]) + "." + second(h);
-        sections.push_back(s);
+    for (auto [list, id, name] : {std::tuple(&slow, "slow-", "Slow curve, "), {&main, "", "Fast curve, "}}) {
+        std::ranges::stable_sort(*list, [&](int a, int b) { return rng(points_of(win[a])) < rng(points_of(win[b])); });
+        auto names = section_names(list->size());
+        for (size_t k = 0; k < list->size(); ++k) {
+            int h = (*list)[k];
+            Section s{id + names[k].first, names[k].second};
+            if (slow_curve) s.name = name + std::string(1, char(std::tolower(s.name[0]))) + s.name.substr(1);
+            // The card's voltage range: where the line is evaluated and a line outside the foot sets the clock. Two
+            // lines that share a voltage segment (the clock is the lower one) get the same range.
+            std::vector<int> ps;
+            each(vis[h], [&](int p, double, size_t c) {
+                if (auto w = cellwin.find(c); w != cellwin.end() && !contains(foot, w->second)) ps.push_back(p);
+            });
+            if (ps.empty())
+                throw std::runtime_error("Main formula " + text(h) + " sets the clock nowhere outside the foot");
+            std::tie(s.lo, s.hi) = rng(ps);
+            s.heads = {h};
+            for (int x : standby)
+                if (partner[x] == h) s.heads.push_back(x);
+            s.note = "Stock: " + text(h) + " sets the clock at " + span(win[h]) + "." + second_line(h);
+            sections.push_back(s);
+        }
     }
     std::vector<int> lost;
     for (int x : standby)
@@ -450,14 +456,6 @@ void Tuner::discover() {
     }
     std::set<int> listed;
     for (auto& s : sections) {
-        std::vector<int> ps;
-        for (int h : s.heads)
-            if (vis.contains(h)) {
-                auto q = points_of(vis[h]);
-                ps.insert(ps.end(), q.begin(), q.end());
-            }
-        s.p0 = *std::ranges::min_element(ps);
-        s.p1 = *std::ranges::max_element(ps);
         for (int h : s.heads) {
             s.chains.push_back({h, chain_rows(h, win, vis)});
             for (auto& r : s.chains.back().second) listed.insert(r.equ);
@@ -594,9 +592,9 @@ void Tuner::find_rules() {
         if (t.secs == std::set<std::string>{"foot"}) continue;
         int ch = m.V[t.v].channel;
         bool is_below = t.side == "below";
-        auto zeroed = fast;
+        auto zeroed = m.E;
         for (int i : t.leaves) zeroed[i].lo = zeroed[i].hi = 0;
-        auto eff = effect(zeroed, fast, is_below ? t.crit - 0.5 : t.crit + 0.5);
+        auto eff = effect(zeroed, m.E, is_below ? t.crit - 0.5 : t.crit + 0.5);
         Rule r;
         r.id = is_below ? (++below == 1 ? "cold" : "cold" + text(below)) : (++from == 1 ? "hot" : "hot" + text(from));
         r.equs = t.leaves;
@@ -699,12 +697,13 @@ Equations Tuner::equations(const Tune& t) const {
     for (auto& [h, ks] : add)
         for (int j = 0; j < 10; ++j)
             if (ks[j] != 0) E[h].k[j] = checked(h, float(m.E[h].k[j] + ks[j]));
-    if (t.floor) E[meta.root].lo = checked(meta.root, *t.floor);
-    if (t.ceiling) E[meta.root].hi = checked(meta.root, *t.ceiling);
+    for (int i : {meta.root, second.value_or(meta.root)}) {
+        if (t.floor) E[i].lo = checked(i, *t.floor);
+        if (t.ceiling) E[i].hi = checked(i, *t.ceiling);
+    }
     for (auto& r : rules)
         if (auto it = t.rules.find(r.id); it != t.rules.end() && it->second)
             for (int i : r.equs) E[i].lo = E[i].hi = 0;
-    if (!t.keep_slow) switch_off(E);
     return E;
 }
 std::vector<double> Tuner::offsets(const Tune& t) const {
@@ -794,7 +793,6 @@ Tune Tuner::tune(const config::Json& j) const {
     };
     config::object(j);
     if (!j.contains("ver") || j["ver"] != 2) throw refuse("version");
-    if (j.value("ranges", config::Json()) != state({})["ranges"]) throw refuse("card ranges");
     auto part = [&](const char* key) -> const config::Json& { // an object, empty where it is missing
         static const auto none = config::Json::object();
         if (!j.contains(key)) return none;
@@ -805,7 +803,6 @@ Tune Tuner::tune(const config::Json& j) const {
     config::field(j, "global", t.global);
     config::field(j, "po", t.po);
     config::field(j, "mem", t.mem);
-    config::field(j, "keepSlow", t.keep_slow);
     for (auto& [k, v] : part("pp").items()) {
         if (k.empty() || k.size() > 5 || k.find_first_not_of("0123456789") != std::string::npos ||
             std::stoi(k) >= points())
@@ -813,7 +810,9 @@ Tune Tuner::tune(const config::Json& j) const {
         t.pp[std::stoi(k)] = v.get<double>();
     }
     for (auto& [id, q] : part("sec").items()) {
-        if (std::ranges::none_of(sections, [&](auto& s) { return s.id == id; })) throw refuse("card " + id);
+        auto s = std::ranges::find(sections, id, &Section::id);
+        if (s == sections.end()) throw refuse("card " + id);
+        if (part("ranges").value(id, config::Json()) != config::Json{s->lo, s->hi}) throw refuse("card ranges");
         t.cards[id] = {q.value("l", 0.0), q.value("r", 0.0), q.value("bend", 0.0),
                        q.value("tl", 0.0), q.value("tr", 0.0), q.value("tbend", 0.0)};
     }
@@ -834,7 +833,6 @@ Tune Tuner::tune(const config::Json& j) const {
 }
 Tune Tuner::adopt(const Points& read) const {
     Tune t;
-    t.keep_slow = true;
     std::map<int, int> count;
     for (auto& g : read.graphics) ++count[g.offset_khz];
     double grid = 2 * meta.step;
@@ -861,7 +859,6 @@ config::Json Tuner::state(const Tune& t) const {
     }
     if (t.floor) j["manual"][text(meta.root) + ".lo"] = *t.floor;
     if (t.ceiling) j["manual"][text(meta.root) + ".hi"] = *t.ceiling;
-    if (t.keep_slow) j["keepSlow"] = true;
     return j;
 }
 

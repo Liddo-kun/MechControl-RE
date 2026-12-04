@@ -38,10 +38,11 @@ void fixtures(const std::filesystem::path& root) {
         check(at(m.E, 950, 29.5) == 750 + double(0.0015f) * 950000 - 0.5 * 29.5 - 40 &&
                   at(m.E, 950, 30) == 750 + double(0.0015f) * 950000 - 15,
               "the cold correction applies below 30 C only");
-        auto fast = m.E;
-        fast[1].lo = fast[1].hi = -1000000;
-        check(at(fast, 500, 59) == 180 && at(fast, 650, 59) == -18000 + double(0.03f) * 650000,
-              "with the switch voltage below every point the fast curve applies, down to the floor");
+        auto side = [&](int s, double mv) { return Env(m, m.E, mv * 1000, 59, nullptr, s).equ(0); };
+        check(side(1, 500) == 180 && side(1, 650) == -18000 + double(0.03f) * 650000 &&
+                  side(-1, 950) == 200 + double(0.0018f) * 950000 && side(0, 950) == at(m.E, 950, 59),
+              "either side of the switch is evaluated alone at any voltage: the fast curve down to the floor, the slow "
+              "curve above the switch voltage");
     }
     check(to_step(2752.0, 7.5) == 2752.5 && to_step(2751.9, 7.5) == 2745 && snap(2167, 7.5) == 2167.5,
           "the driver's rounding: whole MHz, then the highest step whose whole MHz is not above it");
@@ -74,19 +75,26 @@ void fixtures(const std::filesystem::path& root) {
         return v;
     };
     check(
-        ids() == std::vector<std::string>({"foot", "low", "high"}) && t.sections[0].heads == std::vector{4} &&
-            t.sections[1].heads == std::vector({6, 8}) && t.sections[2].heads == std::vector{7},
-        "the steep line is the foot, each line that sets the clock a card, and a second line joins the line below it");
-    check(t.sections[1].note.find("8 is a second line 60-70 MHz above it") != std::string::npos &&
-              t.sections[1].lo == 656.25 && t.sections[1].hi == 896.25 && t.sections[2].lo == 903.75,
-          "a card's range is where its line is evaluated and a line outside the foot sets the clock");
+        ids() == std::vector<std::string>({"foot", "slow-main", "low", "high"}) &&
+            t.sections[0].heads == std::vector{4} && t.sections[1].heads == std::vector{3} &&
+            t.sections[2].heads == std::vector({6, 8}) && t.sections[3].heads == std::vector{7},
+        "the steep line is the foot, each line that sets the fast or the slow curve a card, and a second line joins "
+        "the line below it");
+    check(t.sections[2].note.find("8 is a second line 60-70 MHz above it") != std::string::npos &&
+              t.sections[2].lo == 656.25 && t.sections[2].hi == 896.25 && t.sections[3].lo == 903.75 &&
+              t.sections[1].lo == 498.75 && t.sections[1].hi == 1211.25 &&
+              t.sections[1].name == "Slow curve, main line" && t.sections[2].name == "Fast curve, low" &&
+              t.sections[2].note.find("6 sets the clock at 656.25-896.25 mV of the fast curve") != std::string::npos,
+          "a card's range is where its line is evaluated and a line outside the foot sets the clock, on its own curve");
     check(t.rules.size() == 2 && t.rules[0].id == "ch3" && t.rules[0].equs == std::vector({10, 12}) &&
               t.rules[1].id == "cold" && t.rules[1].equs == std::vector{15} &&
               t.rules[1].text.find("When the temperature is below 30 °C, the curve is lowered by ") == 0,
           "the channel 3 and cold corrections are found and described");
-    check(t.switches == std::map<int, bool>{{1, true}} && t.fast[1].lo == -1000000 && t.main_channel == 4 &&
-              t.slots.at(6).v == 3 && t.slots.at(6).v2 == 4 && t.slots.at(6).t == 6 && t.slots.at(6).vt == 9,
-          "the switch is turned off at its fixed voltage, and the slider terms are found from each formula's inputs");
+    check(t.slow_curve && t.second == 17 && t.switch_text.find("(700 mV on this GPU") != std::string::npos &&
+              t.main_channel == 4 && t.slots.at(6).v == 3 && t.slots.at(6).v2 == 4 && t.slots.at(6).t == 6 &&
+              t.slots.at(6).vt == 9 && t.slots.at(3).v == 1,
+          "the switch voltage and the second curve's equation are found, and the slider terms from each formula's "
+          "inputs");
 
     Tune tune;
     tune.global = 30;
@@ -102,17 +110,19 @@ void fixtures(const std::filesystem::path& root) {
         std::memcpy(&f, curve.records.at(i).data() + 76, 4);
         return f;
     };
-    float hi, lo15;
+    float hi, hi17, lo15, slow0;
     std::memcpy(&hi, curve.records.at(0).data() + 8, 4);
+    std::memcpy(&hi17, curve.records.at(17).data() + 8, 4);
     std::memcpy(&lo15, curve.records.at(15).data() + 4, 4);
+    std::memcpy(&slow0, curve.records.at(3).data() + 44, 4);
     std::vector<int> changed;
     for (auto& [i, r] : curve.records) changed.push_back(i);
     check(
-        changed == std::vector({0, 1, 4, 6, 7, 8, 15}) && k0(6) == 310 && k0(8) == 375 && k0(7) == 780 &&
-            k0(4) == -17970 && hi == 2900 && lo15 == 0 && curve.offsets_khz[10] == 22500 &&
-            curve.offsets_khz[11] == 15000 && curve.memory_khz == 500000,
-        "a tune compiles to the changed records (sliders, a typed limit, a removed correction, the switch), offsets and "
-        "the memory offset");
+        changed == std::vector({0, 3, 4, 6, 7, 8, 15, 17}) && k0(6) == 310 && k0(8) == 375 && k0(7) == 780 &&
+            k0(4) == -17970 && slow0 == 230 && hi == 2900 && hi17 == 2900 && lo15 == 0 &&
+            curve.offsets_khz[10] == 22500 && curve.offsets_khz[11] == 15000 && curve.memory_khz == 500000,
+        "a tune compiles to the changed records (sliders on the fast and the slow curve's lines, a typed limit on both "
+        "curves, a removed correction), offsets and the memory offset; the switch stays as it is");
     auto saved = t.state(tune);
     check(t.tune(saved).cards.at("low").l == -20 && saved["mem"] == 500 && t.compile(t.tune(saved), g) == curve &&
               curve_from_json(config::parse(to_json(curve).dump())) == curve,
@@ -138,7 +148,7 @@ void fixtures(const std::filesystem::path& root) {
           "a tune saved before Memory OC loads with the memory offset 0");
 
     auto applied = apply(api, curve, store);
-    check(applied.equations == 7 && applied.offsets == 96 && applied.memory && d.sets.size() == 7 && d.offset_sets == 1,
+    check(applied.equations == 8 && applied.offsets == 96 && applied.memory && d.sets.size() == 8 && d.offset_sets == 1,
           "apply writes each changed equation alone, then the graphics and memory offsets in one call");
     bool same = true;
     for (int i = 0; i < s.equations; ++i) {
@@ -158,15 +168,17 @@ void fixtures(const std::filesystem::path& root) {
     auto now = t.live(records(api, info));
     check(now.E == t.equations(tune) && now.changed == changed && now.undescribed.empty(),
           "the equations read back from the driver are the tune's");
-    check(apply(api, curve, store).equations == 0 && d.sets.size() == 7 && d.offset_sets == 1,
+    check(apply(api, curve, store).equations == 0 && d.sets.size() == 8 && d.offset_sets == 1,
           "applying the same curve again writes nothing");
     d.follow = true;
-    auto calc = t.calc(t.equations(tune), 59);
-    check(t.fit(now.E, points(api)).equal == 96 && calc.win[0] == Calc::floor && calc.win[40] == 6 &&
-              calc.lines.at(8)[40].has_value() && !calc.lines.at(7)[40].has_value(),
-          "the readback equals the calculation, and the chart's calculation says what sets each point");
+    auto calc = t.calc(t.equations(tune), 59), slow = t.calc(t.equations(tune), 59, -1);
+    check(t.fit(now.E, points(api)).equal == 96 && calc.win[0] == 3 && calc.win[40] == 6 &&
+              calc.lines.at(8)[40].has_value() && !calc.lines.at(7)[40].has_value() && slow.win[40] == 3 &&
+              slow.clock[40] < calc.clock[40] && slow.clock[0] == calc.clock[0] && slow.clock[95] == 2400,
+          "the readback equals the calculation, the chart's calculation says what sets each point, and the slow curve "
+          "is calculated at every voltage");
     auto restored = restore(api, store);
-    check(restored.equations == 7 && restored.offsets == 96 && restored.memory &&
+    check(restored.equations == 8 && restored.offsets == 96 && restored.memory &&
               std::ranges::equal(d.live, s.records) && d.offsets[10] == 0 && d.offsets[99] == 0 &&
               d.offsets[100] == 0 && d.offset_sets == 3,
           "restore writes the stock records and zero offsets, memory included; the offsets that go down have a write "

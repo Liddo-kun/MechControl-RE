@@ -146,7 +146,7 @@ const Equation& Model::at(const Equations& list, int i) const {
     return list[i];
 }
 bool Model::is_switch(const Equation& e) const {
-    return e.type == 1 && e.ref && size_t(e.var) < sym.size() && sym[e.var].contains(voltage);
+    return e.type == 1 && e.ref && e.func != 0 && size_t(e.var) < sym.size() && sym[e.var].contains(voltage);
 }
 std::vector<int> Model::kids(const Equation& e) const {
     std::vector<int> k;
@@ -170,9 +170,10 @@ std::set<int> Model::tree(int root) const {
     return seen;
 }
 
-Env::Env(const Model& model, const Equations& list, double uv, double celsius, const std::vector<int>* watch)
-    : m(model), E(list), watch_(watch), uv_(uv), celsius_(celsius), value_(model.V.size()), known_(model.V.size()),
-      kind_(list.size()), kept_(list.size()) {
+Env::Env(const Model& model, const Equations& list, double uv, double celsius, const std::vector<int>* watch,
+         int side)
+    : m(model), E(list), watch_(watch), side_(side), uv_(uv), celsius_(celsius), value_(model.V.size()),
+      known_(model.V.size()), kind_(list.size()), kept_(list.size()) {
     if (!watch_) return;
     if (watch_->size() != E.size()) throw std::logic_error("V/F watch list of another equation list");
     for (int place : *watch_) watched.resize(std::max(watched.size(), size_t(place + 1)));
@@ -261,9 +262,10 @@ double Env::equ(int i, std::vector<int>* path, std::vector<char>* seen) {
 }
 double Env::value(const Equation& e, int i, std::vector<int>* path, std::vector<char>* seen) {
     double r;
-    if (e.type == 1)
-        r = equ(test(e, e.ref ? equ(e.refidx) : e.crit) ? e.yes : e.no, path, seen);
-    else if (e.type == 2) {
+    if (e.type == 1) {
+        bool yes = side_ && m.is_switch(e) ? side_ > 0 : test(e, e.ref ? equ(e.refidx) : e.crit);
+        r = equ(yes ? e.yes : e.no, path, seen);
+    } else if (e.type == 2) {
         // Both sides add their formulas to the path; the side not chosen is taken out again.
         size_t from = path ? path->size() : 0;
         double a = equ(e.a, path, seen);
@@ -285,11 +287,11 @@ double Env::value(const Equation& e, int i, std::vector<int>* path, std::vector<
 }
 double to_step(double x, double step) { return (std::ceil((std::floor(x + 1e-9) + 1) / step - 1e-9) - 1) * step; }
 std::vector<double> curve(const Model& m, const Equations& E, int root, const std::vector<double>& uv, double celsius,
-                          double step) {
+                          double step, int side) {
     std::vector<double> c;
     if (uv.empty()) return c;
     c.reserve(uv.size());
-    Env env(m, E, uv[0], celsius);
+    Env env(m, E, uv[0], celsius, nullptr, side);
     double top = -INFINITY;
     for (double u : uv) {
         env.voltage(u);

@@ -86,6 +86,8 @@ struct VfChart::Kept {
         gp::Pen pen(color(c), 1.3f * scale);
         if (kind == 'f')
             g.FillEllipse(&fill, x - 2.3f * scale, y - 2.3f * scale, 4.6f * scale, 4.6f * scale);
+        else if (kind == 's')
+            g.FillEllipse(&fill, x - 1.2f * scale, y - 1.2f * scale, 2.4f * scale, 2.4f * scale);
         else if (kind == 'o')
             g.DrawEllipse(&pen, x - 3.8f * scale, y - 3.8f * scale, 7.6f * scale, 7.6f * scale);
         else {

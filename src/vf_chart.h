@@ -14,7 +14,8 @@ namespace mech {
 struct VfSeries {
     std::wstring name;
     COLORREF color;
-    char mark; // 'f': filled dot (new curve), 'o': ring (stock), '+': cross (reference)
+    char mark; // 'f': filled dot (new curve), 's': small dot (its slow curve), 'o': ring (stock), '+': cross
+               // (reference)
     std::vector<std::optional<double>> y;
 };
 struct VfLine {

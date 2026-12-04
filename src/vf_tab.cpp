@@ -10,19 +10,17 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 
 namespace mech {
 using namespace nv::vf;
 namespace {
 constexpr wchar_t rootClass[] = L"MechControl.Native.VfTab", panelClass[] = L"MechControl.Native.VfPanel";
-constexpr UINT_PTR readTimer = 1, zoneTimer = 2;
-constexpr int zoneSteps = 32, sixty = 5;                   // positions a zone tries; the 60 °C column
+constexpr UINT_PTR readTimer = 1;
+constexpr int sixty = 5; // the 60 °C column
 constexpr int hues[]{275, 225, 190, 140, 75, 38, 15, 350}; // one color per column, cold to hot
 constexpr const wchar_t* modes[]{L"Clock (MHz)", L"Difference from stock", L"Difference from the reference curve"};
 constexpr const char* modeNames[]{"abs", "diff", "base"};
-using Clock = std::chrono::steady_clock;
 
 std::wstring w(const std::string& s) { return config::wide(s); }
 std::wstring plural(size_t n, const std::wstring& one) {
@@ -116,12 +114,8 @@ struct VfTab::Impl {
         std::function<double&(Tune&)> value;
         bool doubleStep = false; // Afterburner Style OC: kept on two clock steps
         bool whole = false;      // Memory OC: whole MHz within the driver's limits
-        std::string card;        // whose lines it moves (its zone); empty: no zone
-        int p0 = 0, p1 = 0;      // the points it can move
-        std::vector<char> zone;  // per segment: moving the slider there changes the curve
-        bool stale = true;
-        RECT label{}, strip{};
-        int barLeft = 0, barRight = 0, barWidth = -1; // the bar's ends in a track this wide
+        std::string card;        // the card whose lines it moves ("whole": all); empty: none
+        RECT label{};
     };
     // Floor or Ceiling: the clock equation's limit, typed in.
     struct Limit {
@@ -155,7 +149,7 @@ struct VfTab::Impl {
     HWND applyButton = nullptr, restoreButton = nullptr, resetButton = nullptr, importButton = nullptr,
          exportButton = nullptr, forgetButton = nullptr;
     HWND issueLink = nullptr, modeBox = nullptr, linesCheck = nullptr, referenceButton = nullptr, numbersLink = nullptr,
-         structureLink = nullptr, slowCheck = nullptr;
+         structureLink = nullptr;
     std::unique_ptr<VfChart> chart;
     std::unique_ptr<VfNumbers> numbers, structure;
 
@@ -165,7 +159,7 @@ struct VfTab::Impl {
     Equations equations;  // what Apply writes
     std::wstring invalid; // why the tune cannot be written
     std::vector<double> offsets;
-    std::array<std::optional<Calc>, 8> stockCalc, tunedCalc;
+    std::array<std::optional<Calc>, 8> stockCalc, tunedCalc, stockSlowCalc, tunedSlowCalc; // Slow: the slow curve
     View view;
     std::array<std::vector<double>, 8> sheet; // the reference curve per column; empty where it has none
     std::wstring sheetName;
@@ -213,14 +207,6 @@ struct VfTab::Impl {
     std::wstring profileText; // what the loaded profile holds, after the status
     std::wstring changesText; // Current Changes' summary, for the UI checks
 
-    struct {
-        std::vector<size_t> order;
-        std::vector<int> columns;
-        size_t k = 0;
-        int j = 0;
-        std::vector<std::vector<double>> signatures;
-        bool pending = false, running = false;
-    } zones;
     HWND downTrack = nullptr;
     DWORD downTime = 0;
 
@@ -301,12 +287,10 @@ struct VfTab::Impl {
         for (auto& row : shows)
             for (auto& box : row) box = make(panel, L"BUTTON", L"", WS_TABSTOP | BS_AUTOCHECKBOX);
         auto slider = [&](std::wstring name, std::wstring unit, double lo, double hi, double step,
-                          std::function<double&(Tune&)> value, std::wstring hint, std::string card, int p0, int p1) {
+                          std::function<double&(Tune&)> value, std::wstring hint, std::string card) {
             Slider s{nullptr, nullptr, std::move(name), std::move(unit), std::move(hint), lo,
                      hi,      step,    std::move(value)};
             s.card = std::move(card);
-            s.p0 = p0;
-            s.p1 = p1;
             s.track = make(panel, TRACKBAR_CLASSW, s.name, WS_TABSTOP | TBS_NOTICKS);
             SendMessageW(s.track, TBM_SETRANGEMIN, FALSE, LPARAM(std::ceil(lo / step - 1e-9)));
             SendMessageW(s.track, TBM_SETRANGEMAX, FALSE, LPARAM(std::floor(hi / step + 1e-9)));
@@ -318,17 +302,18 @@ struct VfTab::Impl {
             tip(s.track, s.hint);
             sliders.push_back(std::move(s));
         };
-        int last = t.points() - 1;
         double step = t.meta.step;
         slider(
             L"Native VF Curve", L"MHz", -300, 600, 2.5, [](Tune& x) -> double& { return x.global; },
-            L"Moves the whole equation curve.", "whole", 0, last);
+            t.slow_curve ? L"Moves the whole equation curve, the fast and the slow curve alike."
+                         : L"Moves the whole equation curve.",
+            "whole");
         slider(
             L"Afterburner Style OC", L"MHz", -300, 450, 2 * step, [](Tune& x) -> double& { return x.po; },
             L"Added to every point, in " + number(2 * step) +
                 L" MHz steps. Single points: click them on the chart (Shift: a range, Ctrl: add one), then press the up or down arrow (" +
                 number(step) + L" MHz each).",
-            "", 0, 0);
+            "");
         sliders.back().doubleStep = true;
         // The memory offset, where the driver lists programmable memory points; its range is the driver's limits.
         memoryPoints = int(std::ranges::count_if(read.memory, &Point::programmable));
@@ -341,7 +326,7 @@ struct VfTab::Impl {
                     std::to_wstring(read.memory.size()) +
                     L" the driver lists), in the same write as the Afterburner Style OC offsets. The driver takes " +
                     sign(lo) + L" to " + sign(hi) + L" MHz; typed numbers become whole MHz.",
-                "", 0, 0);
+                "");
             sliders.back().whole = true;
         }
         for (auto [value, stock, name, hint] : {std::tuple(&Tune::floor, &Equation::lo, L"Floor", L"lowest clock"),
@@ -351,11 +336,11 @@ struct VfTab::Impl {
             styleFrame(l.edit);
             SetWindowSubclass(l.edit, editProcedure, 1, DWORD_PTR(this));
             tip(l.edit, std::wstring(L"The ") + hint + L" the curve can give (equation " +
-                            std::to_wstring(t.meta.root) + L"); empty: no limit.");
+                            std::to_wstring(t.meta.root) +
+                            (t.second ? L", and " + std::to_wstring(*t.second) + L" for the slow curve" : L"") +
+                            L"); empty: no limit.");
             limits.push_back(l);
         }
-        if (!t.switches.empty())
-            slowCheck = make(panel, L"BUTTON", L"Disable slow curve (written with Apply)", WS_TABSTOP | BS_AUTOCHECKBOX);
         for (auto& r : t.rules) {
             std::vector<std::wstring> equs;
             for (int i : r.equs) equs.push_back(std::to_wstring(i));
@@ -376,7 +361,7 @@ struct VfTab::Impl {
                     [id, field](Tune& x) -> double& { return x.cards[id].*field; },
                     std::wstring(p.name) + L" " + p.hint + L". Left end: " + number(s.lo) + L" mV, right end: " +
                         number(s.hi) + L" mV.",
-                    s.id, s.p0, s.p1);
+                    s.id);
             }
         numbersLink = make(panel, WC_LINK, L"<a>Show</a>", WS_TABSTOP | LWS_TRANSPARENT);
         structureLink = make(panel, WC_LINK, L"<a>Show</a>", WS_TABSTOP | LWS_TRANSPARENT);
@@ -398,9 +383,18 @@ struct VfTab::Impl {
         if (!tunedCalc[c]) tunedCalc[c] = tuner->calc(equations, columns[c].calc);
         return *tunedCalc[c];
     }
-    // The new curve with the offsets.
-    std::vector<double> newCurve(int c) {
-        auto& t = tuned(c).clock;
+    // The slow curve at every voltage, where the chip has one.
+    const Calc& stockSlow(int c) {
+        if (!stockSlowCalc[c]) stockSlowCalc[c] = tuner->calc(tuner->m.E, columns[c].calc, -1);
+        return *stockSlowCalc[c];
+    }
+    const Calc& tunedSlow(int c) {
+        if (!tunedSlowCalc[c]) tunedSlowCalc[c] = tuner->calc(equations, columns[c].calc, -1);
+        return *tunedSlowCalc[c];
+    }
+    // The new curve, or its slow curve, with the offsets.
+    std::vector<double> newCurve(int c, bool slow = false) {
+        auto& t = (slow ? tunedSlow(c) : tuned(c)).clock;
         return std::ranges::any_of(offsets, [](double o) { return o != 0; })
                    ? with_offsets(t, offsets, tuner->meta.step)
                    : t;
@@ -409,17 +403,13 @@ struct VfTab::Impl {
     void recalc() {
         try {
             equations = tuner->equations(tune);
-            // The slow curve stays on only under offsets: a changed equation disables it again.
-            if (tune.keep_slow && equations != tuner->m.E) {
-                tune.keep_slow = false;
-                equations = tuner->equations(tune);
-            }
             invalid.clear();
         } catch (const std::exception& e) {
             invalid = w(e.what());
         }
         offsets = tuner->offsets(tune);
         tunedCalc = {};
+        tunedSlowCalc = {};
     }
     // The columns of the new curve shown, or 60 °C and the coldest, at most three.
     std::vector<int> shownNew() const {
@@ -454,7 +444,7 @@ struct VfTab::Impl {
         status();
         buttons();
     }
-    // What is shown changed: the cards' statuses, the chart and the zones follow. Of the cards, only what changed
+    // What is shown changed: the cards' statuses and the chart follow. Of the cards, only what changed
     // repaints; a slider step usually changes a few texts. Without `place` the controls stay where they are unless a
     // card changed its size.
     void shown(bool place = true) {
@@ -474,7 +464,6 @@ struct VfTab::Impl {
                     InvalidateRect(panel, &texts[i].rect, FALSE);
                 }
         plot();
-        scheduleZones();
     }
     // A slider that passes 0 gives Current Changes a line more or less, and every card below moves by that line.
     // Where the new layout is the last one with one card that much higher, what is below is moved as a scroll moves
@@ -550,10 +539,6 @@ struct VfTab::Impl {
             check(shows[2][c], view.band[c]);
         }
         check(linesCheck, view.lines);
-        if (slowCheck) {
-            check(slowCheck, !tune.keep_slow);
-            EnableWindow(slowCheck, equations == (tune.keep_slow ? tuner->m.E : tuner->fast));
-        }
         modeItems();
     }
     // The difference from the reference curve is offered once one is loaded.
@@ -614,17 +599,18 @@ struct VfTab::Impl {
             p.notice =
                 L"Another tool's offsets are on the GPU and shown here. Save (above) stores them in the profile exactly as they are.";
         p.step = t.meta.step;
-        auto base = [&](int c) -> std::optional<std::vector<double>> {
-            if (view.mode == 1) return stock(c).clock;
+        // The slow curve is shown against stock's slow curve.
+        auto base = [&](int c, bool slow = false) -> std::optional<std::vector<double>> {
+            if (view.mode == 1) return (slow ? stockSlow(c) : stock(c)).clock;
             if (view.mode == 2) {
                 if (!have(c)) return {};
                 return sheet[c];
             }
             return std::vector<double>(n, 0.0);
         };
-        auto series = [&](const std::vector<double>& y, int c) {
+        auto series = [&](const std::vector<double>& y, int c, bool slow = false) {
             std::vector<std::optional<double>> out(n);
-            auto b = base(c);
+            auto b = base(c, slow);
             for (int i = 0; i < n && i < int(y.size()); ++i)
                 if (b && !std::isnan(y[i]) && !std::isnan((*b)[i])) out[i] = y[i] - (*b)[i];
             return out;
@@ -633,96 +619,33 @@ struct VfTab::Impl {
         for (int c = 0; c < 8; ++c)
             if (view.band[c] && have(c)) p.series.push_back({name(L"reference ", c), hue(c), '+', series(sheet[c], c)});
         for (int c = 0; c < 8; ++c)
+            if (view.fresh[c] && t.slow_curve)
+                p.series.push_back({name(L"new, slow curve ", c), hue(c), 's', series(newCurve(c, true), c, true)});
+        for (int c = 0; c < 8; ++c)
             if (view.fresh[c]) p.series.push_back({name(L"new ", c), hue(c), 'f', series(newCurve(c), c)});
         for (int c = 0; c < 8; ++c)
             if (view.stock[c]) p.series.push_back({name(L"stock ", c), hue(c), 'o', series(stock(c).clock, c)});
-        // Each card's lines behind the new curve: the clock is the lowest of them (then floor, ceiling, never falling).
+        // Each card's lines behind the new curve, where the clock or the slow curve uses them: either is the lowest of
+        // its lines (then floor, ceiling, never falling).
         if (view.lines)
             for (int c = 0; c < 8; ++c) {
                 auto b = base(c);
                 if (!view.fresh[c] || !b) continue;
                 auto& calc = tuned(c);
+                auto* slow = t.slow_curve ? &tunedSlow(c) : nullptr;
                 for (auto& s : t.sections)
                     for (int h : s.heads) {
                         VfLine line{hue(c), s.id == hot, std::vector<std::optional<double>>(n)};
-                        auto& y = calc.lines.at(h);
-                        for (int i = 0; i < n; ++i)
-                            if (y[i] && !std::isnan((*b)[i])) line.y[i] = *y[i] - (*b)[i];
+                        for (int i = 0; i < n; ++i) {
+                            auto y = calc.lines.at(h)[i];
+                            if (!y && slow) y = slow->lines.at(h)[i];
+                            if (y && !std::isnan((*b)[i])) line.y[i] = *y - (*b)[i];
+                        }
                         p.lines.push_back(std::move(line));
                     }
             }
         p.relative = view.mode != 0;
         chart->set(std::move(p));
-    }
-
-    // ---- the bars under the sliders ----
-    // Blue where moving the slider changes the new curve at a plotted temperature, grey where it changes nothing
-    // (another line is lower there, or the curve is at the floor, at the ceiling or held flat). Worked out a little
-    // after the last change, a few positions at a time, the card in use first.
-    void scheduleZones() {
-        zones.order.clear();
-        for (bool first : {true, false})
-            for (size_t i = 0; i < sliders.size(); ++i)
-                if (!sliders[i].card.empty() && (sliders[i].card == hot) == first) {
-                    if (!sliders[i].stale) InvalidateRect(panel, &sliders[i].strip, FALSE); // paler until worked out
-                    sliders[i].stale = true;
-                    zones.order.push_back(i);
-                }
-        zones.columns = shownNew();
-        zones.k = 0;
-        zones.j = 0;
-        zones.signatures.clear();
-        zones.pending = !zones.order.empty();
-        zones.running = zones.pending;
-        if (zones.pending) SetTimer(panel, zoneTimer, 250, nullptr);
-    }
-    std::vector<double> signature(const Slider& s, int j) {
-        Tune t = tune;
-        s.value(t) = s.lo + (s.hi - s.lo) * j / zoneSteps;
-        std::vector<double> out;
-        try {
-            auto E = tuner->equations(t);
-            for (int c : zones.columns) {
-                double top = s.p0 ? tuned(c).raw[s.p0 - 1] : -INFINITY;
-                Env env(tuner->m, E, tuner->meta.uv[s.p0], columns[c].calc);
-                for (int p = s.p0; p <= s.p1; ++p) {
-                    env.voltage(tuner->meta.uv[p]);
-                    top = std::max(top, env.equ(tuner->meta.root));
-                    out.push_back(to_step(top, tuner->meta.step));
-                }
-            }
-        } catch (const std::exception&) {
-            out.clear();
-        }
-        return out;
-    }
-    void zoneTick() {
-        // Paused while the tab is hidden; painting it again resumes. A tick ends early when the mouse or a key waits.
-        if (!IsWindowVisible(panel)) {
-            KillTimer(panel, zoneTimer);
-            zones.running = false;
-            return;
-        }
-        SetTimer(panel, zoneTimer, USER_TIMER_MINIMUM, nullptr);
-        auto start = Clock::now();
-        do {
-            if (zones.k >= zones.order.size()) {
-                KillTimer(panel, zoneTimer);
-                zones.pending = zones.running = false;
-                return;
-            }
-            auto& s = sliders[zones.order[zones.k]];
-            zones.signatures.push_back(signature(s, zones.j));
-            if (++zones.j > zoneSteps) {
-                s.zone.assign(zoneSteps, 0);
-                for (int j = 0; j < zoneSteps; ++j) s.zone[j] = zones.signatures[j + 1] != zones.signatures[j];
-                s.stale = false;
-                InvalidateRect(panel, &s.strip, FALSE);
-                ++zones.k;
-                zones.j = 0;
-                zones.signatures.clear();
-            }
-        } while (Clock::now() - start < std::chrono::milliseconds(8) && !HIWORD(GetQueueStatus(QS_INPUT)));
     }
 
     // ---- the tables of every number ----
@@ -855,7 +778,7 @@ struct VfTab::Impl {
                 readback = Readback{L"The write stopped.", message, L"", L"", false};
                 submit(VfRead{}, Job::reading);
             } else {
-                if (done == Job::restoring) take(stockTune());
+                if (done == Job::restoring) take({});
                 auto what =
                     done == Job::restoring
                         ? L"Stock restored (" + plural(r.vf->equations, L"equation") +
@@ -1017,17 +940,15 @@ struct VfTab::Impl {
         if (!confirm(
                 L"Write NVIDIA's stock equations back and set the Afterburner Style OC" +
                 std::wstring(memoryPoints ? L" and Memory OC" : L"") +
-                L" offsets to 0 (slow curve on again, none of your changes)?\n\nThe settings on this tab go back to stock too; Export keeps them in a file."))
+                L" offsets to 0 (none of your changes)?\n\nThe settings on this tab go back to stock too; Export keeps them in a file."))
             return;
         submitWrite({});
     }
-    // NVIDIA's curve: no change, and the slow curve left on.
-    static Tune stockTune() { return {.keep_slow = true}; }
     // The tune goes with the write, so that a profile Save stores it beside the curve; what is shown does not. A
     // restore goes with stock's, which the tab shows once the write is done.
     void submitWrite(std::optional<Curve> curve) {
         auto next = curve ? Job::writing : Job::restoring;
-        submit(VfApply{std::move(curve), tuner->state(next == Job::writing ? tune : stockTune())}, next, true);
+        submit(VfApply{std::move(curve), tuner->state(next == Job::writing ? tune : Tune{})}, next, true);
         buttons();
         status();
     }
@@ -1315,34 +1236,26 @@ struct VfTab::Impl {
         {
             std::vector<std::wstring> ids, parts, removed;
             for (int i = 0; i < int(equations.size()); ++i)
-                if (equations[i] != t.m.E[i] && !t.switches.contains(i)) ids.push_back(std::to_wstring(i));
+                if (equations[i] != t.m.E[i]) ids.push_back(std::to_wstring(i));
             for (auto& r : t.rules)
                 if (tune.rules.contains(r.id) && tune.rules.at(r.id)) {
                     auto n = w(r.title.substr(0, r.title.find(',')));
                     std::ranges::transform(n, n.begin(), towlower);
                     removed.push_back(n + L" removed");
                 }
-            bool sw = !t.switches.empty() && !tune.keep_slow;
             size_t moved = std::ranges::count_if(offsets, [](double o) { return o != 0; });
-            if (sw) parts.push_back(L"Slow curve disabled");
             if (!ids.empty()) parts.push_back(plural(ids.size(), L"equation") + L" changed");
             if (moved) parts.push_back(L"Afterburner Style OC at " + plural(moved, L"point"));
             if (tune.mem) parts.push_back(L"Memory OC " + sign(tune.mem) + L" MHz");
-            auto summary = parts.empty() ? L"None" : join(parts, L" + ") + (sw && parts.size() == 1 ? L" only" : L"");
-            if (!sw && !parts.empty()) summary[0] = towupper(summary[0]);
+            auto summary = parts.empty() ? L"None" : join(parts, L" + ");
+            summary[0] = towupper(summary[0]);
             if (!removed.empty()) summary += L" (" + join(removed, L", ") + L")";
             changesText = summary;
             // Side by side with GPU Readback, both as high as the higher one.
             int top = s.y, mid = readback ? (x + right) / 2 : right + gap / 2, l = left, e = mid - gap / 2 - ref(15);
             s.open(L"Current Changes", x, mid - gap / 2);
             say(summary, l, e, pal.text);
-            if (!ids.empty()) {
-                std::vector<std::wstring> sws;
-                for (auto& [i, fixed] : t.switches) sws.push_back(std::to_wstring(i));
-                say(L"Equations " + join(ids, L", ") +
-                        (sw ? L", and " + join(sws, L", ") + L" to disable the slow curve" : L"") + L".",
-                    l, e, pal.muted);
-            }
+            if (!ids.empty()) say(L"Equations " + join(ids, L", ") + L".", l, e, pal.muted);
             s.y += ref(6);
             s.put(forgetButton, l, s.y, extent(fonts.font, windowText(forgetButton)) + ref(30), row);
             s.y += row;
@@ -1394,8 +1307,8 @@ struct VfTab::Impl {
             // Show: per row and column. A click on a row's name turns the whole row on or off.
             bool band = std::ranges::any_of(std::array{0, 1, 2, 3, 4, 5, 6, 7}, [&](int c) { return have(c); });
             const std::wstring rows[]{L"○ Stock curve (NVIDIA's)",
-                                      tune.keep_slow ? L"● New curve (your changes)"
-                                                     : L"● New curve (slow curve disabled + your changes)",
+                                      t.slow_curve ? L"● New curve (your changes; small dots: its slow curve)"
+                                                   : L"● New curve (your changes)",
                                       L"+ Reference curve (" + sheetName + L")"};
             int cell = std::max(extent(fonts.bold, L"80 °C") + ref(18), ref(60)), labels = 0;
             for (auto& r : rows) labels = std::max(labels, extent(fonts.font, r) + ref(16));
@@ -1477,26 +1390,7 @@ struct VfTab::Impl {
                                        pal.muted,
                                        fonts.font,
                                        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX});
-                    s.y += row;
-                    if (!sl->card.empty()) {
-                        // Under the track, from the thumb's leftmost to its rightmost center; asked of the track
-                        // once it has the width.
-                        if (s.place && sl->barWidth != trackRight - trackLeft) {
-                            RECT channel{}, thumb{};
-                            SendMessageW(sl->track, TBM_GETCHANNELRECT, 0, LPARAM(&channel));
-                            SendMessageW(sl->track, TBM_GETTHUMBRECT, 0, LPARAM(&thumb));
-                            int half = (thumb.right - thumb.left) / 2;
-                            sl->barLeft = channel.left + half;
-                            sl->barRight = channel.right - half;
-                            sl->barWidth = trackRight - trackLeft;
-                        }
-                        sl->strip = {trackLeft + sl->barLeft, s.y, trackLeft + sl->barRight, s.y + scale(5)};
-                        tp.push_back(
-                            {sl->strip,
-                             L"Grey: moving the slider here changes nothing at the plotted temperatures (another line is lower, or the curve is at the floor, at the ceiling or held flat)."});
-                        s.y += scale(5);
-                    }
-                    s.y += ref(6);
+                    s.y += row + ref(6);
                 }
                 return std::pair(labelWidth, numberWidth + unitWidth);
             };
@@ -1528,9 +1422,6 @@ struct VfTab::Impl {
                                        DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX});
                     s.y += row + ref(6);
                 }
-                s.y += ref(4);
-                say(w(t.switch_text), l, r, pal.muted);
-                if (slowCheck) s.check(slowCheck, l, true, fonts.font);
                 s.close();
             });
             if (!t.rules.empty())
@@ -1548,24 +1439,28 @@ struct VfTab::Impl {
                 });
             items.push_back([&](int from, int to) {
                 s.open(L"The Lines, from Low to High Voltage", from, to);
-                say(L"The clock follows the lowest line (thin lines on the chart).\nGrey bar under a slider: moving it there changes nothing.\nTemp sliders: MHz per 10 °C warmer.",
+                say(L"The clock follows the lowest line (thin lines on the chart).\nTemp sliders: MHz per 10 °C warmer.",
                     from + ref(15), to - ref(15), pal.muted);
+                if (!t.switch_text.empty()) say(w(t.switch_text), from + ref(15), to - ref(15), pal.muted);
                 s.close();
             });
             auto calc = shownNew();
             auto& win = tuned(calc[0]).win;
+            auto* slowWin = t.slow_curve ? &tunedSlow(calc[0]).win : nullptr;
             for (auto& section : t.sections)
                 items.push_back([&, sec = &section](int from, int to) {
                     int top = s.y;
                     s.open(w(sec->name), from, to);
                     cards.push_back({s.frames.size() - 1, sec->id});
-                    // Where its lines set the new curve now, at the first plotted temperature.
-                    std::vector<int> mine;
+                    // Where its lines set the new curve now, or its slow curve alone, at the first plotted temperature.
+                    std::vector<int> mine, slowOnly;
                     std::vector<std::pair<std::wstring, std::vector<int>>> others;
+                    auto has = [&](int head) { return std::ranges::find(sec->heads, head) != sec->heads.end(); };
                     for (int p = 0; p < t.points(); ++p) {
                         if (t.mv(p) < sec->lo || t.mv(p) > sec->hi) continue;
-                        if (std::ranges::find(sec->heads, win[p]) != sec->heads.end()) {
+                        if (has(win[p]) || (slowWin && has((*slowWin)[p]))) {
                             mine.push_back(p);
+                            if (!has(win[p])) slowOnly.push_back(p);
                             continue;
                         }
                         auto card = std::ranges::find(lineCards, win[p], [](auto& line) { return line.first; });
@@ -1580,6 +1475,7 @@ struct VfTab::Impl {
                     }
                     std::vector<std::wstring> by;
                     for (auto& [k, ps] : others) by.push_back(k + L": " + runs(ps));
+                    if (!slowOnly.empty()) by.push_back(L"on the slow curve alone: " + runs(slowOnly));
                     int titleRight = from + ref(29) + extent(fonts.title, w(sec->name));
                     RECT title{from + ref(15), top + ref(10), titleRight, top + ref(10) + s.titleHeight};
                     std::vector<std::wstring> heads;
@@ -1629,8 +1525,7 @@ struct VfTab::Impl {
                               L" Each line is its main formula plus the rows under it. Highlighted cells differ from stock. The sliders change the constant, V, V², T, T² and V·T terms of the main formulas."
                         : L"Tests on voltage and temperature and the lowest-of choices above the lines, for this chip. Equation " +
                               std::to_wstring(t.meta.root) +
-                              L" is the result: its min and max are the lowest and highest clock the curve can give. " +
-                              w(t.switch_detail),
+                              L" is the result: its min and max are the lowest and highest clock the curve can give.",
                     left, end, pal.muted);
                 s.y += ref(6);
                 int h = table->height(end - left);
@@ -1652,7 +1547,6 @@ struct VfTab::Impl {
         widths.clear();
         heights.clear();
         linkSizes.clear();
-        for (auto& s : sliders) s.barWidth = -1;
         auto font = [](HWND child, LPARAM value) -> BOOL {
             SendMessageW(child, WM_SETFONT, WPARAM(value), TRUE);
             return TRUE;
@@ -1679,21 +1573,7 @@ struct VfTab::Impl {
     // ---- painting ----
     void paintPanel(HDC target, const RECT& area) {
         Buffer buffer(target, area);
-        auto dc = buffer.dc;
-        auto& p = palette();
-        page.paint(dc, area, fonts);
-        COLORREF moving = mix(p.card, p.accent, 0.7), idle = mix(p.card, p.border, 0.8);
-        for (auto& s : sliders) {
-            RECT visible{};
-            if (s.card.empty() || !IntersectRect(&visible, &s.strip, &area)) continue;
-            int width = s.strip.right - s.strip.left;
-            for (int j = 0; j < zoneSteps; ++j) {
-                RECT seg{s.strip.left + width * j / zoneSteps, s.strip.top, s.strip.left + width * (j + 1) / zoneSteps,
-                         s.strip.bottom};
-                COLORREF c = !s.zone.empty() && s.zone[j] ? moving : idle;
-                FillRect(dc, &seg, brush(s.stale ? mix(p.card, c, 0.4) : c));
-            }
-        }
+        page.paint(buffer.dc, area, fonts);
     }
     void paintRoot(HDC target) {
         RECT rc{};
@@ -1735,10 +1615,6 @@ struct VfTab::Impl {
         if (from == linesCheck) {
             view.lines = on;
             plot();
-        }
-        if (from == slowCheck) {
-            tune.keep_slow = !on;
-            changed();
         }
         for (size_t i = 0; i < ruleChecks.size(); ++i)
             if (from == ruleChecks[i]) {
@@ -1833,10 +1709,6 @@ struct VfTab::Impl {
         case WM_PAINT: {
             // A slider step leaves a few small parts to repaint, often far apart.
             paintParts(panel, [&](HDC dc, const RECT& area) { paintPanel(dc, area); });
-            if (zones.pending && !zones.running) {
-                zones.running = true;
-                SetTimer(panel, zoneTimer, 250, nullptr);
-            }
             return 0;
         }
         case WM_PRINTCLIENT: page.printClient(reinterpret_cast<HDC>(wp)); return 0;
@@ -1855,9 +1727,6 @@ struct VfTab::Impl {
             return 0;
         case WM_VSCROLL:
         case WM_MOUSEWHEEL: scrollTo(page.target(message, wp, fonts.dpi)); return 0;
-        case WM_TIMER:
-            if (wp == zoneTimer) zoneTick();
-            return 0;
         case WM_SETCURSOR: {
             POINT at{};
             GetCursorPos(&at);

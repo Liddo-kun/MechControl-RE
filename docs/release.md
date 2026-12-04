@@ -169,9 +169,12 @@ that curve in the profile exactly as it is on the GPU, without Apply. A profile 
 curve replaces another tool's offsets with its own and warns in the status bar: don't use
 another overclocking tool with such a profile, because each writes over the other.
 
-**Apply to GPU** also disables the slow curve, the lower curve NVIDIA switches to at low
-voltages. **Disable slow curve** is unticked only for an overclock found on the GPU, which
-keeps it as the other tool left it; changing an equation ticks it again. Offsets that go
+On a GPU whose clock is a slow curve below a switch voltage and a fast curve above it, each
+curve's lines have their own cards, and **Native VF Curve**, Floor and Ceiling apply to both.
+The GPU keeps the slow curve at every voltage as its second curve, drawn as small dots on the
+chart. On an RTX 5090 Laptop GPU the clock at low voltage follows the second curve (measured),
+so an overclock has to raise the slow curve too; the Afterburner Style OC offsets raise both
+curves. Offsets that go
 down are written before the equations and those that go up after them, so the curve never
 runs above both the old and the new one during a write.
 

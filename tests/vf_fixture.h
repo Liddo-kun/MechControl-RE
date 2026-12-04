@@ -17,7 +17,8 @@ constexpr float fmax = 3.4028234663852886e38f;
 
 // A small equation list shaped like the RTX 5090 Laptop GPU's (VFCURVE notes.md): a switch to a slow curve below a
 // switch voltage; the fast curve is the lowest of a steep foot and, by voltage segment, a low line (with a second line
-// above it) or a high line. The low line carries a channel 3 correction, the high line a cold correction.
+// above it) or a high line. The low line carries a channel 3 correction, the high line a cold correction. A second
+// top equation is the slow curve alone, as the GPU's second curve.
 struct Synthetic {
     Bytes info = packet(0x98444, 0xd8444), records = packet(0x158444, 0x158444);
     Bytes variable_info = packet(0x10f424, 0x15f424), variable_records = packet(0xabbc, 0x3abbc);
@@ -48,6 +49,7 @@ struct Synthetic {
         formula(3, 2, {0, 0, 0}, 0, 0);               // 14
         formula(3, 0, {-40, 0, 0}, -100, 0);          // 15
         choice(6, 8);                                 // 16
+        compare(7, 2, 0, 0, 14, 3, 180, 3000);        // 17: the second curve, the slow curve while the flag is 0
     }
     void var(int type, float lo, float hi, int a = 0, int b = 0, int channel = 0, int value = 0) {
         int i = variables++;
