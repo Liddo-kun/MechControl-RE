@@ -258,7 +258,8 @@ keyboard has no HID controller; where EC support byte 2 reports one, its zone is
 the EC instead. Before lighting it the app turns on China mode, which lets the host set the
 color, if the EC has not yet done so on an Fn key. What the EC holds replaces the saved intent before that is shown, captured
 into a slot, or restored after the idle timer or sleep. A per-key ITE 8291 keyboard
-(`048D:CE00` revision 0.03) is one zone too: every key gets the zone's color. A light bar
+(`048D:CE00` revision 0.03) is one zone too: every key gets the zone's color. So is a four-zone
+keyboard (usage page `0xFF12`): each of its zones gets the color. A light bar
 that EC support byte 1 reports and no HID controller has is written through the EC as well;
 the EC forgets it at shutdown and EC init starts its rainbow animation, so the saved intent
 is written again at startup and after a re-initialization. Local dimming is not offered, read

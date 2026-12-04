@@ -96,7 +96,7 @@ bool Lighting::open_device() {
     struct Controller {
         std::wstring path;
         USHORT usage;
-        bool per_key, light_bar;
+        bool per_key, light_bar, four_zone;
     };
     // The OEM app's light-bar products (ITE_SPEC LBPIDList). Some report usage 1, as keyboards do, so a machine
     // can show two usage-1 controllers.
@@ -144,7 +144,8 @@ bool Lighting::open_device() {
                 // The one ITE 8291 the Linux drivers agree takes a color for each key (re/register_reference.md 7.1).
                 bool per_key = id.ProductID == 0xCE00 && id.VersionNumber == 3 && caps.OutputReportByteLength == 65;
                 bool light_bar = std::ranges::find(light_bar_products, id.ProductID) != std::end(light_bar_products);
-                paths.push_back({path, caps.Usage, per_key, light_bar});
+                // The usage page by which the OEM app knows a four-zone keyboard (re/register_reference.md 7).
+                paths.push_back({path, caps.Usage, per_key, light_bar, caps.UsagePage == 0xFF12});
                 probes += per_key     ? " -> per-key lighting controller"
                           : light_bar ? " -> light-bar controller"
                                       : " -> lighting controller";
@@ -164,11 +165,12 @@ bool Lighting::open_device() {
     // A light-bar product is never the keyboard, even with usage 1.
     auto kb = std::find_if(paths.begin(), paths.end(), [](auto& p) { return p.usage == 1 && !p.light_bar; });
     auto bar = std::find_if(paths.begin(), paths.end(), [](auto& p) { return p.usage == 2; });
-    per_key_ = false;
+    per_key_ = four_zone_ = false;
     if (std::any_of(paths.begin(), paths.end(), [](auto& p) { return p.usage == 1 || p.usage == 2; })) {
         if (kb != paths.end()) {
             write(0, kb->path);
             per_key_ = kb->per_key && handles_[0];
+            four_zone_ = kb->four_zone && handles_[0];
         }
         if (bar != paths.end()) {
             write(2, bar->path);
@@ -176,8 +178,8 @@ bool Lighting::open_device() {
         }
     } else
         for (size_t i = 0; i < std::min<size_t>(paths.size(), 4); ++i) write(static_cast<int>(i), paths[i].path);
-    log_("HID lighting zones: keyboard=" + std::to_string(bool(handles_[0])) + (per_key_ ? " (per-key)" : "") +
-         " bar=" + std::to_string(available(2)) + " logo=" + std::to_string(available(3)));
+    log_("HID lighting zones: keyboard=" + std::to_string(bool(handles_[0])) +
+         (per_key_ ? " (per-key)" : four_zone_ ? " (four-zone)" : "") + " bar=" + std::to_string(available(2)) + " logo=" + std::to_string(available(3)));
     return std::any_of(handles_.begin(), handles_.end(), [](auto& h) { return bool(h); });
 }
 // Support byte 2 reports the keyboard in bit 2 (re/register_reference.md 6.1). Startup validation has checked the
@@ -307,12 +309,16 @@ void Lighting::zone(int z, const Zone& value, bool flash, bool color_only) {
         return io([&] {
             for (const auto& report : per_key_reports(v, flash)) transmit(z, report);
         });
+    // A four-zone keyboard takes the color once for each zone, 4 down to 1 as the OEM app sends them.
+    auto color = [&](uint8_t save) {
+        for (uint8_t i = z == 0 && four_zone_ ? 4 : 1; i; --i) send(z, {0, 0x14, zone, i, v.r, v.g, v.b, 0, save});
+    };
     io([&] {
         if (flash) {
             if (z == 3) throw std::invalid_argument("Logo persists through EC, not HID flash");
             if (z == 0) send(z, {0, 0x14, zone, 9, v.r, v.g, v.b, 0, 0});
             send(z, {0, 0x1A, static_cast<uint8_t>(z == 2 ? 0 : z), 1, 4, 0, 0, 0, 1});
-            send(z, {0, 0x14, zone, 1, v.r, v.g, v.b, 0, 1});
+            color(1);
             send(z, {0, 8, mask, 1, 1, b, speed, 0, 1});
             if (!v.enabled) send(z, {0, 0x1A, zone, 0, 0, 0, 0, 0, 1});
         } else if (!v.enabled || !b) {
@@ -323,7 +329,7 @@ void Lighting::zone(int z, const Zone& value, bool flash, bool color_only) {
             send(z, {0, 0x1A, zone, 0, 0, 0, 0, 0, 1});
         } else {
             if (!color_only) send(z, {0, 0x1A, zone, 1, 4, 0, 0, 0, 1});
-            send(z, {0, 0x14, zone, 1, v.r, v.g, v.b, 0, 0});
+            color(0);
             send(z, {0, 8, mask, 1, 1, b, speed, 0, 0});
         }
     });

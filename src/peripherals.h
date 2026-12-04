@@ -48,6 +48,7 @@ private:
     std::array<Handle, 4> handles_;
     bool hardware_, sleeping_ = false;
     bool per_key_ = false; // The keyboard's controller is an ITE 8291 that takes a color for each key.
+    bool four_zone_ = false; // The keyboard has four zones, each with its own color.
     ULONGLONG resume_at_ = 0;
     Send output_;
     std::function<void(std::function<void()>)> run_io_;
