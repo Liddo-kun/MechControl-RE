@@ -338,7 +338,19 @@ void Tuner::discover() {
     std::map<size_t, int> cellwin;
     for (int h : heads)
         if (win.contains(h)) each(win[h], [&](int, double, size_t c) { cellwin[c] = h; });
-    auto chain = [&](int h, int p, double celsius) { return Env(m, m.E, meta.uv[p], celsius).equ(h); };
+    // A line's own value at point p and cell c's temperature; worked out at every point of that temperature at once.
+    std::map<std::pair<int, size_t>, std::vector<double>> chains;
+    auto chain = [&](int h, int p, size_t c) {
+        auto& v = chains[{h, c % nt}];
+        if (v.empty()) {
+            Env env(m, m.E, meta.uv[0], ts_[c % nt]);
+            for (double uv : meta.uv) {
+                env.voltage(uv);
+                v.push_back(env.equ(h));
+            }
+        }
+        return v[p];
+    };
     auto rng = [&](const std::vector<int>& ps) {
         return std::pair(mv(*std::ranges::min_element(ps)), mv(*std::ranges::max_element(ps)));
     };
@@ -351,9 +363,9 @@ void Tuner::discover() {
     for (int h : heads) {
         std::vector<double> sl;
         if (win.contains(h))
-            each(win[h], [&](int p, double celsius, size_t) {
+            each(win[h], [&](int p, double, size_t c) {
                 if (p + 1 < n)
-                    sl.push_back((chain(h, p + 1, celsius) - chain(h, p, celsius)) /
+                    sl.push_back((chain(h, p + 1, c) - chain(h, p, c)) /
                                  ((meta.uv[p + 1] - meta.uv[p]) / 1000));
             });
         std::sort(sl.begin(), sl.end());
@@ -371,12 +383,12 @@ void Tuner::discover() {
     std::map<int, std::pair<double, double>> gap;
     for (int h : standby) {
         std::vector<std::pair<int, std::vector<double>>> gaps; // in the order first seen
-        each(vis[h], [&](int p, double celsius, size_t c) {
+        each(vis[h], [&](int p, double, size_t c) {
             auto w = cellwin.find(c);
             if (w == cellwin.end()) return;
             auto it = std::ranges::find_if(gaps, [&](auto& x) { return x.first == w->second; });
             if (it == gaps.end()) it = gaps.insert(gaps.end(), {w->second, {}});
-            it->second.push_back(chain(h, p, celsius) - chain(w->second, p, celsius));
+            it->second.push_back(chain(h, p, c) - chain(w->second, p, c));
         });
         if (gaps.empty()) {
             partner[h] = std::nullopt;
