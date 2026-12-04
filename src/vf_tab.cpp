@@ -932,7 +932,7 @@ struct VfTab::Impl {
                 (also.size() == 2   ? L", " + also[0] + L" and " + also[1]
                  : also.size() == 1 ? L" and " + also[0]
                                     : L"") +
-                L"?\n\nThe GPU drops to a slower fallback curve for a few seconds after each write. Do this at idle, not in a game."))
+                L"?"))
             return;
         submitWrite(std::move(curve));
     }
