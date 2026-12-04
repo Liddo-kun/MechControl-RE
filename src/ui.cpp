@@ -2250,7 +2250,6 @@ private:
                 L"Loading a profile clears the thermal trip and reapplies that profile. Check your cooling. Continue?",
                 L"Thermal Failsafe Tripped"))
             return;
-        slotAsked_ = GetTickCount64();
         request(UiPreflight{{}, slot});
     }
     // A press of the performance key loads the next saved profile of its slots, as a click on that profile would.
@@ -3595,10 +3594,6 @@ private:
                         else
                             configurationWarning_.clear();
                     }
-                    // The controller logs what the load itself took; the rest of this is the preflight before it.
-                    if (operation_ && std::holds_alternative<SlotLoad>(*operation_))
-                        log_.write("Slot " + std::to_string(std::get<SlotLoad>(*operation_).slot) + " load answered " +
-                                   std::to_string(GetTickCount64() - slotAsked_) + " ms after it was asked for");
                     if (vf_ && operation_ && std::holds_alternative<SlotLoad>(*operation_)) vf_->loaded();
                     if (vf_ && !r.code && operation_ && std::holds_alternative<SlotSave>(*operation_)) vf_->saved();
                     if (!r.code && operation_ && std::holds_alternative<ProtectionApply>(*operation_))
@@ -4058,7 +4053,7 @@ private:
          coolerConnected_ = false, coolerAvailable_ = false, fanEditQueued_ = false, powerRead_ = false;
     int target_ = 0;
     std::uint64_t sequence_ = 0, busySequence_ = 0;
-    ULONGLONG lastError_ = 0, slotAsked_ = 0; // slotAsked_: when the profile load in progress was asked for.
+    ULONGLONG lastError_ = 0;
     Json state_ = Json::object(), peripheralState_ = Json::object(), identity_, gpuTelemetry_, live_, gpuBudget_,
          devices_ = Json::array();
     std::map<int, std::pair<Json, ChartOptions>> boundCharts_;
