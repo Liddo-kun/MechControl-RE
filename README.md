@@ -22,7 +22,7 @@ MechControl is a native C++ Windows app. It needs no .NET runtime and keeps its 
 - **Display:** mini-LED local dimming; on some NVIDIA laptops, opt-in G-SYNC and Advanced Optimus unlocks
 - **Bluetooth liquid cooler:** fan, pump and RGB
 - **Advanced (Power tab):** EC power-limit bypass where the model supports it (never saved; turns itself off on sleep, display off, AC loss and exit), the EC's liquid cooler connection flag, and a CPU core voltage offset (undervolt) where the BIOS takes one from the OEM app
-- **Profiles:** 5 slots. The last one used loads at startup. You can switch profiles from the tray icon.
+- **Profiles:** 5 slots. The last one used loads at startup. You can switch profiles from the tray icon, or cycle slots 3, 4 and 5 with the laptop's performance key.
 - **Monitoring:** live temperatures, fan speeds and power. Fan RPM can also be published as Windows performance counters.
 - **Update notice:** the About tab says when a newer release is on GitHub (checked daily; can be turned off). It never downloads or installs anything.
 - **Command line (optional):** `mcctl.exe` reads and changes GPU/CPU power, NVIDIA current limits, fan boost, the EC bypass and the cooler flag on the running app, for scripts and agents.
