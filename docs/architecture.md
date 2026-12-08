@@ -204,7 +204,8 @@ event log API are delay-loaded.
 lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVIDIA GPU is present.
 The profile's `advancedOptimus` only records known panel firmware words.
 - The G-SYNC key (`gsyncKey`) needs readable host bridge, GPU and panel IDs and a panel EDID that
-  declares adaptive sync, not the display switch. It writes `RMemNBSItable` in the NVIDIA driver key
+  declares adaptive sync, not the display switch. An EDID 1.4 variable refresh range (continuous
+  frequency, "range limits only") also qualifies, with a warning (`edidRange`) under the box. It writes `RMemNBSItable` in the NVIDIA driver key
   (off deletes it). Its panel firmware word is read from the panel (DPCD `0x40A`, through NVIDIA's
   DisplayPort AUX call) once a run while the NVIDIA GPU drives it: at startup, at turn-on, or on the
   UI's `PanelOnNvidia` after a switch. A word that differs from the profile's is saved

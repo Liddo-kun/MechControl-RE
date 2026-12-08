@@ -463,6 +463,7 @@ private:
     // outcome that needs a word.
     std::string gsync_reason_ = "no NVIDIA GPU found", gsync_note_, gsync_payload_;
     std::string gsync_panel_;    // The panel's EDID IDs, "E509:0D5A"
+    std::string gsync_range_;    // "48-165 Hz" where only the EDID's refresh range qualified the panel
     bool firmware_read_ = false; // This run read the panel's firmware word
     std::string optimus_reason_ = "no NVIDIA GPU found", optimus_note_;
     bool optimus_dgpu_ = false;        // The BIOS's dGPU-only mode, where it does not load the display switch table

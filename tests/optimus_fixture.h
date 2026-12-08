@@ -61,6 +61,16 @@ inline Bytes edid(bool adaptive = true, uint8_t technology = 1) {
     std::copy(blocks.begin(), blocks.end(), id + 5);
     return e;
 }
+// The same without adaptive sync but with an EDID 1.4 base block that declares a variable refresh range the way some
+// eDP panels do: continuous frequency and a "range limits only" descriptor, 48-165 Hz.
+inline Bytes range_edid() {
+    auto e = edid(false);
+    e[0x12] = 1;
+    e[0x13] = 4;
+    e[0x18] = 0x07;
+    std::copy_n("\x00\x00\x00\xFD\x00\x30\xA5\xF4\xF4\x43\x01\x0A", 12, e.begin() + 72);
+    return e;
+}
 struct Platform : mech::optimus::Platform {
     mech::optimus::Tables acpi = optimus_fixture::tables();
     std::optional<mech::optimus::Ids> host = mech::optimus::Ids{0x8086, 0x7D1C, 0x1D05, 0x5000},

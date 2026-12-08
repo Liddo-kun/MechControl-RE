@@ -290,6 +290,16 @@ bool adaptive_sync(std::span<const uint8_t> edid) {
     }
     return false;
 }
+std::optional<Refresh> variable_range(std::span<const uint8_t> edid) {
+    if (edid.size() < 128 || edid[0x12] != 1 || edid[0x13] < 4 || !(edid[0x18] & 1)) return {};
+    for (size_t at = 54; at < 126; at += 18) {
+        auto d = edid.subspan(at, 18);
+        if (d[0] || d[1] || d[2] || d[3] != 0xFD || d[10] != 0x01) continue;
+        Refresh r{d[5] + (d[4] & 1 ? 255 : 0), d[6] + (d[4] & 2 ? 255 : 0)};
+        if (r.min < r.max) return r;
+    }
+    return {};
+}
 bool oled(std::span<const uint8_t> edid) {
     for (size_t at = 128; at + 128 <= edid.size(); at += 128) {
         auto x = edid.subspan(at, 128);
@@ -830,7 +840,9 @@ std::string gsync_reason(Platform& p) {
     if (!p.gpu()) return "no NVIDIA GPU found";
     if (!p.host_bridge()) return "the chipset's (host bridge's) PCI IDs are unreadable";
     if (!p.panel()) return "no internal panel with EDID IDs found";
-    if (!adaptive_sync(p.panel_edid())) return "the internal panel's EDID does not declare adaptive sync";
+    auto edid = p.panel_edid();
+    if (!adaptive_sync(edid) && !variable_range(edid))
+        return "the internal panel's EDID declares neither adaptive sync nor a variable refresh range";
     return {};
 }
 config::Json diagnostic(EcTransport& ec, Platform& p) {
@@ -871,7 +883,12 @@ config::Json diagnostic(EcTransport& ec, Platform& p) {
     });
     reading("panelEdid", [&] {
         auto edid = p.panel_edid();
-        return Json{{"bytes", edid.size()}, {"adaptiveSync", adaptive_sync(edid)}, {"oled", oled(edid)}};
+        auto range = variable_range(edid);
+        return Json{{"bytes", edid.size()},
+                    {"adaptiveSync", adaptive_sync(edid)},
+                    {"variableRange", range ? Json(std::to_string(range->min) + "-" + std::to_string(range->max) + " Hz")
+                                            : Json(nullptr)},
+                    {"oled", oled(edid)}};
     });
     reading("gsyncReason", [&] { return Json(gsync_reason(p)); });
     reading("panelOnNvidia", [&] { return config::nullable(p.panel_on_nvidia()); });

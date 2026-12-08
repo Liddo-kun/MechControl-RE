@@ -1427,6 +1427,10 @@ private:
             note(L"Loads this laptop's encrypted NVIDIA certification key and certified-display entry into the driver, "
                  L"and keeps them there.",
                  muted);
+            if (!gsyncRange_.empty())
+                note(L"This panel announces only a variable refresh range (" + gsyncRange_ +
+                         L"), not adaptive sync itself. If G-SYNC misbehaves, turn this off.",
+                     muted);
             note(gsyncText_, gsyncError_ ? palette().error : muted);
             s.close();
         }
@@ -3337,6 +3341,9 @@ private:
         };
         display("gsyncKey", gsyncId, gsyncText_, gsyncError_);
         display("advancedOptimus", optimusId, optimusText_, optimusError_);
+        auto gsync = advanced.value("gsyncKey", Json());
+        gsyncRange_ = gsync.is_object() ? w(gsync.value("edidRange", std::string{})) : std::wstring();
+        key += gsyncRange_;
         if (key != displayKey_) {
             displayKey_ = std::move(key);
             layoutPage(pages_[displayPage]);
@@ -4024,7 +4031,7 @@ private:
     std::wstring cpuNote_, cpuPreset_, powerHint_, liveReason_, powerKey_, dlppcTip_, bypassText_, voltageText_;
     bool bypassError_ = false; // The bypass status reports a failure to clear.
     // The G-SYNC key and Advanced Optimus: why each is unavailable or its last failure.
-    std::wstring gsyncText_, optimusText_, displayKey_;
+    std::wstring gsyncText_, gsyncRange_, optimusText_, displayKey_; // gsyncRange_: "48-165 Hz", see edidRange
     bool gsyncError_ = false, optimusError_ = false;
     bool advanced_ = false;
     std::map<int, Support> support_;

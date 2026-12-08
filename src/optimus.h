@@ -62,6 +62,16 @@ std::string hex4(uint16_t);          // "0D5A"
 // it) or a CTA-861 vendor block with AMD's OUI 00001A (FreeSync). A range-limits descriptor alone is not taken as one,
 // because fixed-rate panels carry it too.
 bool adaptive_sync(std::span<const uint8_t> edid);
+// The refresh range of an EDID 1.4 base block where Linux's drivers take it as the variable refresh range: a
+// continuous-frequency display whose range-limits descriptor is the "range limits only" variant, the one that promises
+// any timing inside the range rather than only a formula's (GTF, CVT). Panels without adaptive sync can carry the
+// same, so it is weaker than adaptive_sync. Some eDP panels declare adaptive sync only this way: G-SYNC works with
+// the key on the BOE NE156QHM-NY2 (Avell A70 MOB, dGPU-only mode, reported 2026-12-08).
+// Empty unless the range is wider than one rate.
+struct Refresh {
+    int min = 0, max = 0;
+};
+std::optional<Refresh> variable_range(std::span<const uint8_t> edid);
 // Whether an EDID says the screen is OLED: the display technology in a DisplayID 2.x Display Parameters block (tag
 // 0x21, payload byte 27, bits 6:4 = 2). An EDID that does not say, or says LCD, is not OLED.
 bool oled(std::span<const uint8_t> edid);
@@ -118,8 +128,8 @@ std::pair<DWORD, DWORD> refresh_rates(const std::wstring& display);
 // library (Intel IGCL ControlLib.dll, AMD ADL atiadlxx.dll), which reaches the panel only while that GPU has it, so
 // it never writes while NVIDIA has the panel, whose next hand-over needs the bit. Returns a line for the log.
 std::string release_self_refresh();
-// Why the G-SYNC key cannot be offered: no NVIDIA GPU, unreadable IDs or a panel without adaptive sync. Empty when it
-// can. Reads only, and needs neither the display switch nor the Uniwill driver.
+// Why the G-SYNC key cannot be offered: no NVIDIA GPU, unreadable IDs or a panel EDID with neither adaptive sync nor a
+// variable refresh range. Empty when it can. Reads only, and needs neither the display switch nor the Uniwill driver.
 std::string gsync_reason(Platform&);
 // The diagnostic report's section: what the check sees, the bytes around DPMF, the IDs, whether the key is in place
 // and the backlight level. Reads only.

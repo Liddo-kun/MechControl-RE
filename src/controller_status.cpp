@@ -328,7 +328,12 @@ Json Controller::advanced_status() const {
               {"clearing", bypass_clearing_},
               {"status", bypass_status_}}},
             {"coolerFlag", {{"available", session_.hardware.liquid_cooling()}, {"connected", cooler_flag_}}},
-            {"gsyncKey", optimus_status(store_.settings().gsync_key, gsync_reason_, gsync_note_)},
+            {"gsyncKey",
+             [&] {
+                 auto key = optimus_status(store_.settings().gsync_key, gsync_reason_, gsync_note_);
+                 if (key.is_object()) key["edidRange"] = gsync_range_; // Empty unless only the range qualified
+                 return key;
+             }()},
             {"advancedOptimus",
              optimus_status(store_.settings().advanced_optimus, optimus_reason_, optimus_note_, optimus_dgpu_)}};
 }

@@ -1837,6 +1837,13 @@ void advanced_optimus(const std::filesystem::path& root) {
               fixed.rig->controller->execute(GsyncKeyApply{true}).code == 1 && fixed.platform->key_writes == 0 &&
               status(*fixed.rig->controller)["available"] == true,
           "a panel without adaptive sync is not offered the key; Advanced Optimus does not depend on it");
+    auto ranged = run(
+        "optimus-range", nullptr, [&](State& st) { memory(st, 3); },
+        [](optimus_fixture::Platform& p, GpuFixture&) { p.screen_edid = optimus_fixture::range_edid(); });
+    check(status(*ranged.rig->controller, "gsyncKey")["available"] == true &&
+              status(*ranged.rig->controller, "gsyncKey")["edidRange"] == "48-165 Hz" &&
+              status(*hidden.rig->controller, "gsyncKey")["edidRange"] == "",
+          "a panel whose EDID gives only a variable refresh range is offered the key with that range to warn about");
 }
 void ec_bypass(const std::filesystem::path& root) {
     std::vector<std::string> logs;

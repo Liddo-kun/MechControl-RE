@@ -75,6 +75,19 @@ void advanced_optimus() {
     check(o::adaptive_sync(e) && o::adaptive_sync(freesync) && !o::adaptive_sync(optimus_fixture::edid(false)) &&
               !o::adaptive_sync(Bytes(e.begin(), e.begin() + 128)) && !o::adaptive_sync(overrun),
           "adaptive sync is a DisplayID Adaptive-Sync block or AMD's vendor block, not a base block alone");
+    auto range = [](auto change) {
+        auto r = optimus_fixture::range_edid();
+        change(r);
+        return o::variable_range(r);
+    };
+    auto plain_range = range([](Bytes&) {});
+    auto high = range([](Bytes& r) { r[72 + 4] = 0x02, r[72 + 6] = 45; }); // max 45 + 255
+    check(plain_range && plain_range->min == 48 && plain_range->max == 165 && high && high->max == 300 &&
+              !range([](Bytes& r) { r[72 + 10] = 0x04; }) && !range([](Bytes& r) { r[0x18] = 0x06; }) &&
+              !range([](Bytes& r) { r[0x13] = 3; }) && !range([](Bytes& r) { r[72 + 6] = 48; }) &&
+              !o::variable_range(e) && !o::adaptive_sync(optimus_fixture::range_edid()),
+          "a variable refresh range needs EDID 1.4, continuous frequency, the range-limits-only variant and two rates, "
+          "and counts the +255 offsets");
     auto cut_params = optimus_fixture::edid(true, 2);
     cut_params[256 + 2] -= 1; // the section ends a byte before the Display Parameters block does
     check(o::oled(optimus_fixture::edid(true, 2)) && !o::oled(e) && !o::oled(optimus_fixture::edid(false, 0)) &&

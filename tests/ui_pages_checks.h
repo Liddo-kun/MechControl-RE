@@ -179,6 +179,12 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     check(IsWindowVisible(get(gsyncId)) && checked(gsyncId) && IsWindowVisible(get(optimusId)) && checked(optimusId) &&
               g.top < o.top,
           "G-SYNC shows above Advanced Optimus");
+    // A panel qualified by its EDID's refresh range alone gets a warning under the box.
+    offered["gsyncKey"]["edidRange"] = "48-165 Hz";
+    presentation(Json{{"advanced", offered}}, false);
+    RECT warned{};
+    GetWindowRect(get(optimusId), &warned);
+    check(warned.top > o.top, "the refresh-range warning shows under the G-SYNC box");
     capture(L"display");
     page(0);
     bottom(false);

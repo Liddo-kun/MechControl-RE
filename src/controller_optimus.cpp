@@ -15,6 +15,11 @@ void Controller::optimus_start() {
         gsync_reason_ = optimus::gsync_reason(p);
         // The key's payload: the driver compares the host bridge and GPU with the machine and the panel with its EDID.
         if (gsync_reason_.empty()) {
+            auto edid = p.panel_edid();
+            if (!optimus::adaptive_sync(edid)) {
+                auto range = optimus::variable_range(edid).value();
+                gsync_range_ = std::to_string(range.min) + "-" + std::to_string(range.max) + " Hz";
+            }
             auto panel = p.panel().value();
             gsync_panel_ = optimus::hex4(panel.manufacturer) + ":" + optimus::hex4(panel.product);
             gsync_payload_ = optimus::payload(p.host_bridge().value(), p.gpu().value(), panel, panel_firmware());
@@ -23,7 +28,9 @@ void Controller::optimus_start() {
         gsync_reason_ = std::string("the check failed: ") + ex.what();
     }
     diagnostic_(gsync_reason_.empty()
-                    ? std::string("[G-SYNC key] Offered; setting ") + (settings.gsync_key ? "on" : "off")
+                    ? std::string("[G-SYNC key] Offered") +
+                          (gsync_range_.empty() ? "" : " on the EDID's variable refresh range alone, " + gsync_range_) +
+                          "; setting " + (settings.gsync_key ? "on" : "off")
                     : "[G-SYNC key] Not offered: " + gsync_reason_ +
                           (settings.gsync_key ? "; the setting stays on, nothing written" : ""));
     std::optional<uint8_t> mode;
