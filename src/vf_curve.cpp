@@ -403,4 +403,46 @@ void save_stock(const std::filesystem::path& directory, const Gpu& g, const Byte
     config::write_text(stock_path(directory, g),
                        std::string_view(reinterpret_cast<const char*>(records.data()), records.size()), true);
 }
+config::Json diagnostic(Api& api) {
+    using config::Json;
+    auto packed = [](const Bytes& b) {
+        auto end = std::find_if(b.rbegin(), b.rend(), [](uint8_t c) { return c != 0; }).base();
+        return Json{{"bytes", b.size()}, {"hex", hex(std::span(b.begin(), end))}};
+    };
+    auto listed = [](const std::vector<Point>& points) {
+        Json a = Json::array();
+        for (auto& p : points)
+            a.push_back({{"uv", p.uv},
+                         {"baseKhz", p.base_khz},
+                         {"finalKhz", p.final_khz},
+                         {"offsetKhz", p.offset_khz},
+                         {"programmable", p.programmable}});
+        return a;
+    };
+    // Each reading goes in as it succeeds, so a refused one keeps those before it.
+    Json j = Json::object();
+    try {
+        auto info = equation_info(api);
+        j["equationInfo"] = packed(info);
+        auto live = records(api, info);
+        j["equationRecords"] = packed(live);
+        auto variables = variable_info(api);
+        j["variableInfo"] = packed(variables);
+        j["variableRecords"] = packed(variable_records(api, variables));
+        auto p = points(api);
+        j["points"] = {{"graphics", listed(p.graphics)},
+                       {"offsetKhz", {p.offset_min_khz, p.offset_max_khz}},
+                       {"memory", listed(p.memory)},
+                       {"memoryOffsetKhz", {p.memory_min_khz, p.memory_max_khz}}};
+        // What the tab stored on this GPU: its fit (vf_tuner.cpp open), and the stock records where they differ.
+        auto now = gpu(api.identity, info);
+        if (auto fit = stock_path(store_directory(), now).replace_extension(".json"); std::filesystem::exists(fit))
+            j["tabFit"] = config::read_json(fit);
+        if (auto stock = load_stock(store_directory(), now, info); stock && *stock != live)
+            j["stockRecords"] = packed(*stock);
+    } catch (const std::exception& e) {
+        j["error"] = e.what();
+    }
+    return j;
+}
 }

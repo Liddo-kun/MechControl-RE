@@ -84,9 +84,9 @@ Tuner::Tuner(Model model, Meta mt) : m(std::move(model)), meta(std::move(mt)) {
                       " on this GPU, by temperature) and the fast curve from it up. The small dots on the chart are "
                       "the slow curve, which the GPU keeps as its second curve at every voltage.";
     }
-    if (meta.equal < 0.9 * points())
+    if (!meta.trusted())
         refusal = "The calculation equals the driver's curve at only " + text(meta.equal) + " of " + text(points()) +
-                  " points on this GPU, so the tab cannot be trusted here and writes nothing.";
+                  " points on this GPU, so the tab cannot be trusted with its equations here.";
 }
 
 std::vector<double> Tuner::curve(const Equations& E, double celsius, int side) const {
@@ -732,6 +732,8 @@ Curve Tuner::compile(const Tune& t, const Gpu& gpu) const {
     Curve c{gpu};
     for (int i = 0; i < int(E.size()); ++i)
         if (auto r = m.record(i, E[i]); !std::ranges::equal(r, record(m.stock, i))) c.records.emplace(i, std::move(r));
+    if (!refusal.empty() && !c.records.empty())
+        throw std::runtime_error("Only offsets can be applied on this GPU, and these settings change equations");
     for (double o : offsets(t)) c.offsets_khz.push_back(int(std::lround(o * 1000)));
     c.memory_khz = int(std::lround(t.mem * 1000));
     return c;
@@ -863,12 +865,15 @@ config::Json Tuner::state(const Tune& t) const {
                    {"sec", config::Json::object()}, {"ranges", config::Json::object()},
                    {"manual", config::Json::object()}, {"rules", t.rules}};
     for (auto [p, v] : t.pp) j["pp"][text(p)] = v;
-    for (auto& s : sections) {
-        auto it = t.cards.find(s.id);
-        auto c = it != t.cards.end() ? it->second : Card{};
-        j["sec"][s.id] = {{"l", c.l}, {"r", c.r}, {"bend", c.bend}, {"tl", c.tl}, {"tr", c.tr}, {"tbend", c.tbend}};
-        j["ranges"][s.id] = {s.lo, s.hi};
-    }
+    // Where only offsets apply, the cards come from a fit that a later opening may replace; a tune without them still
+    // loads after that.
+    if (refusal.empty())
+        for (auto& s : sections) {
+            auto it = t.cards.find(s.id);
+            auto c = it != t.cards.end() ? it->second : Card{};
+            j["sec"][s.id] = {{"l", c.l}, {"r", c.r}, {"bend", c.bend}, {"tl", c.tl}, {"tr", c.tr}, {"tbend", c.tbend}};
+            j["ranges"][s.id] = {s.lo, s.hi};
+        }
     if (t.floor) j["manual"][text(meta.root) + ".lo"] = *t.floor;
     if (t.ceiling) j["manual"][text(meta.root) + ".hi"] = *t.ceiling;
     return j;
@@ -926,10 +931,15 @@ Tuner open(Api& api, const std::filesystem::path& directory) {
         stock = live;
     } else if (std::filesystem::exists(meta_path))
         meta = meta_from_json(config::read_json(meta_path));
-    if (!meta) {
+    // A fit found while the GPU's thermal channels disagree (a warm or loaded GPU) can miss many points that match at
+    // idle (re/evidence/hydroc16-5080), so one under 90% is found again at each opening and the better one kept.
+    if (!meta || !meta->trusted()) {
         // The driver's curve comes from the live records, which may not be stock.
-        meta = find_meta(Model(info, live, variables, variable_control), points(api));
-        config::write_json(meta_path, to_json(*meta), true);
+        auto found = find_meta(Model(info, live, variables, variable_control), points(api));
+        if (!meta || found.equal > meta->equal) {
+            meta = std::move(found);
+            config::write_json(meta_path, to_json(*meta), true);
+        }
     }
     return Tuner(Model(info, *stock, variables, variable_control), *meta);
 }

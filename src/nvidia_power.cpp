@@ -1,4 +1,5 @@
 #include "nvidia.h"
+#include "vf_curve.h"
 #include "config_text.h"
 #include "win_handle.h"
 #include <algorithm>
@@ -14,6 +15,7 @@ config::Json diagnostic() {
     try {
         Api api;
         j.update(api.diagnostic());
+        j["vfCurve"] = vf::diagnostic(api);
     } catch (const std::exception& e) {
         j["error"] = e.what();
     }

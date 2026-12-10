@@ -237,6 +237,28 @@ void fixtures(const std::filesystem::path& root) {
           "without a programmable memory clock a memory offset is refused before any write, and 0 is not");
     d.memory = true;
 
+    // A GPU whose curve the calculation equals at under 90% of its points takes only offsets.
+    auto low = t.meta;
+    low.equal = 80;
+    Tuner refused(t.m, low);
+    Tune offsets_only;
+    offsets_only.po = 15;
+    offsets_only.pp[10] = 7.5;
+    offsets_only.mem = 500;
+    auto only = refused.compile(offsets_only, g);
+    check(!refused.refusal.empty() && only.records.empty() && only.offsets_khz == curve.offsets_khz &&
+              only.memory_khz == 500000 && !refusal([&] { refused.compile(tune, g); }).empty() &&
+              refused.tune(refused.state(offsets_only)).pp == offsets_only.pp,
+          "where the calculation does not match the driver's curve, offsets compile without equation records, a tune "
+          "that changes equations is refused, and an offsets-only tune survives its JSON");
+    restore(api, store);
+    d.sets.clear();
+    auto wrote = apply(api, only, store);
+    check(wrote.equations == 0 && wrote.offsets == 96 && wrote.memory && d.sets.empty() &&
+              std::ranges::equal(d.live, s.records) && d.offsets[10] == 22500 && d.offsets[99] == 500000 &&
+              current(api, store) == only,
+          "an offsets-only curve writes only the offsets and reads back as applied");
+
     auto bad = s;
     put(bad.info, 1092 + 9 * 76, 7);
     check(refusal([&] {

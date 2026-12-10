@@ -618,6 +618,12 @@ struct VfTab::Impl {
         auto name = [](const wchar_t* what, int c) { return what + std::to_wstring(columns[c].celsius) + L" °C"; };
         for (int c = 0; c < 8; ++c)
             if (view.band[c] && have(c)) p.series.push_back({name(L"reference ", c), hue(c), '+', series(sheet[c], c)});
+        // Where the calculation does not match, also the driver's curve from the last read, offsets included.
+        if (!t.refusal.empty() && reading && int(reading->points.graphics.size()) == n) {
+            std::vector<double> driver;
+            for (auto& g : reading->points.graphics) driver.push_back(g.final_khz / 1000.0);
+            p.series.push_back({L"the driver's curve at the last read", palette().text, '+', series(driver, sixty)});
+        }
         for (int c = 0; c < 8; ++c)
             if (view.fresh[c] && t.slow_curve)
                 p.series.push_back({name(L"new, slow curve ", c), hue(c), 's', series(newCurve(c, true), c, true)});
@@ -894,7 +900,9 @@ struct VfTab::Impl {
     // ---- the buttons ----
     void buttons() {
         bool idle = tuner && job == Job::none;
-        EnableWindow(applyButton, idle && tuner->refusal.empty() && invalid.empty());
+        // Where the calculation does not match the driver's curve, a tune that leaves the equations stock still
+        // applies: the driver adds the offsets to its own clock.
+        EnableWindow(applyButton, idle && invalid.empty() && (tuner->refusal.empty() || equations == tuner->m.E));
         EnableWindow(restoreButton, idle);
         for (auto b : {resetButton, importButton, exportButton}) EnableWindow(b, tuner != nullptr);
     }
@@ -1201,7 +1209,8 @@ struct VfTab::Impl {
         // Banners: what keeps the tab from working as it should.
         std::vector<std::wstring> banners;
         if (!openError.empty()) banners.push_back(openError);
-        if (tuner && !tuner->refusal.empty()) banners.push_back(L"Apply is off on this GPU: " + w(tuner->refusal));
+        if (tuner && !tuner->refusal.empty())
+            banners.push_back(L"Only offsets can be applied on this GPU: " + w(tuner->refusal));
         bool issue = !banners.empty();
         if (onGpu && !onGpu->undescribed.empty()) {
             std::vector<std::wstring> ids;

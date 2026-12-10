@@ -150,6 +150,9 @@ slower fallback curve, so apply at idle, not in a game, and not while MSI Afterb
 another tool changes the curve. **Import** and **Export** read and write the tune as a
 `vfe-tune.json` file; a tune from an older version of the VFCURVE page, with numbers typed
 into its tables, or made for other cards is refused. The tables at the bottom show every equation number and cannot be edited.
+On a GPU whose curve the tab cannot calculate, only offsets can be applied: Afterburner Style
+OC, point offsets and Memory OC work, Apply is off once a setting changes an equation, and the
+chart adds the driver's curve as crosses.
 
 The **Memory OC** slider, below Afterburner Style OC, sets the memory clock offset within the
 driver's limits; Apply writes it with the point offsets, and Restore stock sets it to 0. It is
@@ -196,7 +199,7 @@ are not saved.
 `MechControl.exe --diagnose report.json` writes a read-only report of the model, EC
 power limits, fan tables, sensors, the EC's memory and the settings the OEM software
 keeps in the BIOS, then exits. With an NVIDIA GPU it
-adds the driver's power and current limits and live readings, which wakes the GPU if it
+adds the driver's power and current limits, live readings and V/F curve data, which wakes the GPU if it
 is asleep, and what the G-SYNC and Advanced Optimus checks see. It can run while MechControl is running. Attach it, or `mechcontrol.log`, when
 reporting a problem with your model. The first session in the log records the EC's memory
 too.

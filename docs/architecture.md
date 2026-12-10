@@ -36,7 +36,9 @@ the first session of a log, read before the first write, because retention keeps
 session and the log is what users send. With an NVIDIA adapter the report then gets an
 `nvidia` section (`nv::diagnostic`): the GPU BIOS limits where the parser knows the
 table, the driver's policy tables as returned, power and current limits, telemetry,
-DLPPC and the temperature target. Each reading stands alone, so a refused one is an
+DLPPC, the temperature target and the V/F curve (`vf::diagnostic`: the VFE packets the
+tuner's model reads, the driver's curve points and the tab's stored fit, so a GPU the
+tuner does not fit can be studied away from it). Each reading stands alone, so a refused one is an
 error entry beside the others.
 The laptop power budget is left out, because that read calls driver internals found by
 signature. The report is written before these driver calls and again after them.
@@ -85,8 +87,6 @@ Reset requires a fresh valid below-trigger reading/mean. Hardware request readba
 is not proof of physical watts or cooling. Recovery deliberately retains known
 actions in damaged records that the C# app's reader can lose.
 
-The EC power-limit bypass (0x780=0xA2, benchmark mode) is offered only where the
-profile declares it and the live EC version is one the image was checked against.
 The activation check (the 30 s watchdog, resume, and 3 s after a power-source change) also
 reads `0x727` bit 6 (`CUME`), never writes it. The EC clears it on battery, sets it again on
 replug and meanwhile ignores the fan table (`Controller::watch_custom`). While it is clear, Link
@@ -94,6 +94,8 @@ Fans stops its temperature reads and periodic table writes, and the Fan Control 
 status` say so. Explicit applies, slot loads and defaults still write the table, which the EC
 keeps. When the bit is set again, the slot is re-applied as after EC recovery.
 
+The EC power-limit bypass (0x780=0xA2, benchmark mode) is offered only where the
+profile declares it and the live EC version is one the image was checked against.
 Controls withheld because a model or its firmware is unverified (this bypass, the
 NVIDIA unlock, features disabled by startup validation) stay visible but greyed, with
 the reason and a link that opens a GitHub issue prefilled with it and the model.
@@ -184,7 +186,11 @@ Export use the VFCURVE `vfe-tune.json` file; the tuner
 refuses a tune of another version or with other cards instead of converting it; a card the tune
 does not name is at 0. After a write that
 changed equations the driver serves a slower fallback curve for a few seconds, so the tab reads
-once more 5 s later and compares that with the calculation.
+once more 5 s later and compares that with the calculation. Where the calculation equals the
+driver's curve at under 90% of its points (`Tuner::refusal`; such a stored fit is found again at
+each opening, since one found on a warm or loaded GPU can be wrong), the tab writes only offsets, which
+the driver adds to its own clock: Apply is off for a tune that changes equations, `Tuner::compile`
+refuses one, and the chart adds the driver's curve from the last read.
 A slot keeps a curve as `gpu.vfCurve`: the compiled curve (`vf::to_json`) and the tune it came
 from (the tab's sliders, offsets, floor, ceiling and removed corrections; what the chart shows goes
 only into an exported file). Null leaves the GPU's curve alone, like `tempTargetC`. The

@@ -54,6 +54,10 @@ struct Points {
     int32_t memory_min_khz = 0, memory_max_khz = 0;
 };
 Points points(Api&);
+// The report's V/F section, for a GPU whose curve the tuner cannot calculate: the packets the tuner's model reads
+// (trailing zeros dropped), the driver's curve points, and the fit and stock records the tab stored on this GPU.
+// Reads only; a refused reading is an error entry beside those before it.
+config::Json diagnostic(Api&);
 
 struct Applied {
     int equations = 0, offsets = 0; // how many were written

@@ -109,6 +109,8 @@ struct Meta {
     std::vector<double> uv;
     double step = 7.5;
     int equal = 0;
+    // The tab writes equations only where the calculation equals the driver's curve at 90% of the points.
+    bool trusted() const { return equal >= 0.9 * double(uv.size()); }
 };
 config::Json to_json(const Meta&);
 Meta meta_from_json(const config::Json&);
@@ -212,7 +214,9 @@ public:
     std::vector<Row> structure; // the tests and choices above the lines
     std::array<std::string, 10> knames;
     std::string formnote;
-    std::string refusal; // why the tab must not write on this GPU; empty when it may
+    // Why the tab must not write equations on this GPU; empty when it may. The driver adds offsets to its own clock,
+    // so they still apply.
+    std::string refusal;
 
     int points() const { return int(meta.uv.size()); }
     double mv(int point) const { return meta.uv[point] / 1000; }
@@ -222,6 +226,7 @@ public:
     // Stock with the tune, in the driver's 32-bit values. Throws for a value that cannot be written.
     Equations equations(const Tune&) const;
     std::vector<double> offsets(const Tune&) const; // MHz per point
+    // Throws for a tune that changes equations where the tuner has a refusal.
     Curve compile(const Tune&, const Gpu&) const;
     // How equations differ from stock, by equation and field ("lo", "hi", "k0" to "k9", "crit", "ref", "func",
     // "max"), as vfe-tune.json lists them; a limit at or beyond 3e38 is null.
