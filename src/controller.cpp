@@ -463,9 +463,10 @@ bool Controller::initialize(std::vector<std::string>& errors) {
 }
 bool Controller::recover(const char* reason) {
     if (recovering_) return false;
-    if (auto state = session_.transport().read(0x741); state & 1)
+    if (auto state = session_.transport().read(0x741); state & 1) {
+        watch_custom();
         return false;
-    else
+    } else
         diagnostic_("EC activation lost (0x741 = " + hex_text(state) + ", detected via " + reason +
                     "); re-running EC init");
     Raised scope(recovering_);
@@ -480,7 +481,29 @@ bool Controller::recover(const char* reason) {
     ensure_auto_boot("EC re-activation");
     reapply_ = true;
     watchdog_ = GetTickCount64() + 30000;
+    watch_custom(); // EC init sets 0x727 bit 6.
     return true;
+}
+// When the charger is unplugged the EC clears 0x727 bit 6 (CUME) and 0x786 bit 7 but leaves 0x741 bit 0 set, then
+// ignores the custom fan table and runs its own fan policy (re/evidence/cume-battery, re/evidence/hydroc16-5080).
+// Only read here, never written: Link Fans stops its periodic writes while it is clear, and the slot is re-applied
+// once it is set again. The EC sets it again by itself when the charger is plugged back in (re/evidence/cume-battery).
+void Controller::watch_custom() {
+    bool off;
+    try {
+        off = !(session_.transport().read(0x727) & 0x40);
+    } catch (const std::exception&) {
+        return; // The caller's own reads report a failing EC; the next check reads it again.
+    }
+    if (off == custom_off_) return;
+    custom_off_ = off;
+    if (off) {
+        diagnostic_("Custom control off: the EC cleared 0x727 bit 6, as on battery; Link Fans paused");
+        return;
+    }
+    diagnostic_("Custom control on again (0x727 bit 6 set); re-applying");
+    last_duty_ = -1;
+    reapply_ = true;
 }
 std::vector<std::string> Controller::start() {
     std::vector<std::string> init_errors;
@@ -494,6 +517,7 @@ std::vector<std::string> Controller::start() {
             clear_bypass("left set by a previous run");
         }
         initialize(init_errors);
+        watch_custom();
     }
     watchdog_ = GetTickCount64() + 30000;
     ensure_auto_boot("startup");
@@ -1096,6 +1120,7 @@ void Controller::link(std::optional<int> c, std::optional<int> g) {
     auto ramp = [](int start) { return start < 10 ? fixed_temps[start] : 0; };
     linked_status_ = {{"duty", duty},  {"cpuTemp", *c},       {"cpuDuty", cpu_duty}, {"cpuRamp", ramp(cr)},
                       {"gpuTemp", *g}, {"gpuDuty", gpu_duty}, {"gpuRamp", ramp(gr)}};
+    if (custom_off_) return; // The EC ignores the table; watch_custom resets last_duty_ when the bit returns.
     if (last_duty_ >= 0 && cr <= last_cpu_ramp_ && gr <= last_gpu_ramp_ &&
         (std::abs(duty - last_duty_) < 2 || (duty <= 7 && last_duty_ <= 7)))
         return;
@@ -1203,7 +1228,7 @@ void Controller::recover_settings() {
     if (lighting_) lighting_->restore_ec_bar();
     int slot = active_slot_ ? active_slot_ : store_.settings().last_slot;
     if (slot) {
-        diagnostic_("Re-applying slot " + std::to_string(slot) + " after EC re-activation");
+        diagnostic_("Re-applying slot " + std::to_string(slot));
         load_slot(slot, false, true);
         return;
     }
@@ -1244,7 +1269,7 @@ void Controller::rewrite_holds() {
             }
 }
 void Controller::sample_thermal(Sensors& shared, bool defer_maintenance) {
-    if (!thermal_->monitoring() && !linked_) return;
+    if (!thermal_->monitoring() && (!linked_ || custom_off_)) return;
     shared.gpu_temp = temperature("gpuTemp").value_or(0);
     thermal_->sample(shared.gpu_temp, defer_maintenance);
 }
@@ -1358,7 +1383,7 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
     }
     poll_battery(now);
     charge_limit(now);
-    if (linked_) {
+    if (linked_ && !custom_off_) {
         shared.cpu_temp = temperature("cpuTemp").value_or(0);
         try {
             link(shared.cpu_temp, shared.gpu_temp);
@@ -1481,6 +1506,7 @@ ControlResult Controller::run(const AcEvent& c) {
     if (on_ac_ != c.on_ac) {
         on_ac_ = c.on_ac;
         gpu_check_at_ = GetTickCount64() + 5000;
+        watchdog_ = std::min(watchdog_, GetTickCount64() + 3000); // Its check of 0x727 bit 6 (watch_custom).
     }
     return {};
 }

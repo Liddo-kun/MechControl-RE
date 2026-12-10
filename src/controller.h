@@ -336,6 +336,7 @@ private:
     void seed_fans();
     bool curves_supported() const;
     bool recover(const char* reason);
+    void watch_custom();
     void recover_settings();
     bool watchdog(ULONGLONG now);
     void rewrite_holds();
@@ -503,6 +504,8 @@ private:
     bool fan_review_required_ = false;
     int active_slot_ = 0, epoch_ = 0, last_duty_ = -1, last_cpu_ramp_ = -1, last_gpu_ramp_ = -1;
     bool linked_ = false, visible_ = false, recovering_ = false, reapply_ = false;
+    // The EC cleared 0x727 bit 6 (CUME), as it does on battery, and ignores the custom fan table; see watch_custom.
+    bool custom_off_ = false;
     bool writes_started_ = false, monitor_stopped_ = false;
     bool application_completed_ = false;
     int ui_page_ = 0;

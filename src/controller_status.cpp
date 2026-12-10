@@ -14,6 +14,7 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
               {"fanApplication", int(fan_application_)},
               {"fanReview", fan_review_required_},
               {"linked", linked_},
+              {"customOff", custom_off_},
               {"protection", thermal_->settings()},
               {"tripped", thermal_->tripped()},
               {"complete", thermal_->complete()},
@@ -311,7 +312,8 @@ Json Controller::fans_status() {
             {"cpuDutyPercent", s.cpu_percent.value_or(0)},
             {"gpuDutyPercent", s.gpu_percent.value_or(0)},
             {"cpuTempC", s.cpu_temp.value_or(0)},
-            {"gpuTempC", s.gpu_temp.value_or(0)}};
+            {"gpuTempC", s.gpu_temp.value_or(0)},
+            {"customOff", custom_off_}};
 }
 // Owned state only, no EC reads: the bypass, the live liquid cooler flag, the voltage offset the BIOS held when it
 // was last read or written, the G-SYNC key and Advanced Optimus.

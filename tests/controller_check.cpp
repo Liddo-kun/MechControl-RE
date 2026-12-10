@@ -1246,6 +1246,53 @@ void recovery(const std::filesystem::path& root) {
               reset.state->bytes[0x744] == 25 && reset.controller->active_slot() == 1,
           "successful durable reset reapplies active normal profile");
 }
+// On battery the EC clears 0x727 bit 6 and ignores the fan table while 0x741 bit 0 stays set: Link Fans stops its
+// periodic writes and temperature reads until the bit is back, then the slot is re-applied.
+void custom_off(const std::filesystem::path& root) {
+    auto path = root / "custom-off";
+    Rig r(path);
+    auto& s = *r.state;
+    auto& c = *r.controller;
+    auto table = [&] {
+        return std::ranges::any_of(s.writes, [](const auto& w) { return w.first >= 0xF00 && w.first < 0xF60; });
+    };
+    auto logged = [&](const char* text) {
+        return std::ranges::count_if(r.diagnostics, [&](const auto& m) { return m.find(text) != std::string::npos; });
+    };
+    auto shown = [&](bool off) {
+        auto status = Json::parse(c.execute(CliCommand{{"status", "--json"}}).text);
+        return status["fans"]["customOff"] == off && c.execute(UiRead{1}).peripherals->at("ui")["customOff"] == off;
+    };
+    auto p = profile();
+    p.fan->linked = true;
+    write_json(path / "userprofile_1.json", p, true);
+    check(c.execute(SlotLoad{1}).code == 0 && c.linked(), "linked slot loaded before custom control goes off");
+    auto now = GetTickCount64();
+    s.bytes[0x727] = 0x80;
+    s.writes.clear();
+    c.tick(now + 31000);
+    check(logged("Custom control off") == 1 && shown(true) &&
+              std::ranges::none_of(s.writes, [](const auto& w) { return w.first == 0x727; }),
+          "custom control off is logged and shown in status, without writing 0x727");
+    s.bytes[0x43E] = 70;
+    s.reads.clear();
+    c.tick(now + 31000);
+    check(!table() && !s.reads.contains(0x43E), "Link Fans neither reads temperatures nor writes while it is off");
+    auto f = *p.fan;
+    f.linked = false;
+    auto off = c.execute(FanApply{f});
+    check(off.code == 0 && off.applied && !c.linked() && table(),
+          "turning Link Fans off still applies the editor curves, so the Fan page is read again");
+    s.writes.clear();
+    f.linked = true;
+    auto on = c.execute(FanApply{f});
+    check(on.code == 0 && on.applied && c.linked() && !table(),
+          "turning Link Fans on reports an apply but writes no table while custom control is off");
+    s.bytes[0x727] = 0xC0;
+    c.tick(now + 62000);
+    check(logged("Custom control on again") == 1 && logged("Re-applying slot 1") == 1 && table() && shown(false),
+          "the slot is re-applied once custom control is back");
+}
 void defaults_and_no_slot(const std::filesystem::path& root) {
     Rig r(root / "defaults");
     auto& c = *r.controller;
@@ -2696,6 +2743,7 @@ int main(int argc, char** argv) {
         gpu_vf_curve(root);
         thermal(root);
         recovery(root);
+        custom_off(root);
         defaults_and_no_slot(root);
         startup_and_eligibility(root);
         capture_preservation(root);

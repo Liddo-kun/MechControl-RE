@@ -1192,6 +1192,10 @@ private:
         s.y = std::max(s.y, top + s.button);
         s.close();
         s.open(L"Custom Fan Curve");
+        if (fans && state_.value("customOff", false))
+            s.y = s.paragraph(L"The EC controls the fans on battery. Custom fan curves resume on AC power.", s.left,
+                              s.y + ref(4), s.end, palette().warn, bold_) +
+                  ref(4);
         // The switch is the EC's independent-fans bit, so a model whose second fan has no curve of its own gets
         // neither it nor its row.
         bool independent = hasGpu || !supported;
@@ -2803,7 +2807,7 @@ private:
         auto key = fanValidation_ + L'\n' +
                    std::to_wstring(state_.value("linked", false) + 2 * state_.value("curvesSupported", false) +
                                    4 * state_.value("hasGpuFan", false) + 8 * state_.value("linkAvailable", false) +
-                                   16 * fans);
+                                   16 * fans + 32 * state_.value("customOff", false));
         if (key != fanKey_) {
             fanKey_ = std::move(key);
             layoutPage(pages_[1]);

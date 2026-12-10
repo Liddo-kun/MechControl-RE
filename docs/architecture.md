@@ -87,6 +87,13 @@ actions in damaged records that the C# app's reader can lose.
 
 The EC power-limit bypass (0x780=0xA2, benchmark mode) is offered only where the
 profile declares it and the live EC version is one the image was checked against.
+The activation check (the 30 s watchdog, resume, and 3 s after a power-source change) also
+reads `0x727` bit 6 (`CUME`), never writes it. The EC clears it on battery, sets it again on
+replug and meanwhile ignores the fan table (`Controller::watch_custom`). While it is clear, Link
+Fans stops its temperature reads and periodic table writes, and the Fan Control tab and `mcctl
+status` say so. Explicit applies, slot loads and defaults still write the table, which the EC
+keeps. When the bit is set again, the slot is re-applied as after EC recovery.
+
 Controls withheld because a model or its firmware is unverified (this bypass, the
 NVIDIA unlock, features disabled by startup validation) stay visible but greyed, with
 the reason and a link that opens a GitHub issue prefilled with it and the model.

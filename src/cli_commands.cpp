@@ -143,6 +143,8 @@ static std::string text_status(const Json& j) {
             out << "; " << (p == "cpu" ? "CPU" : "GPU") << ' ' << j.at(p + "Rpm").get<int>() << " RPM, "
                 << j.at(p + "DutyPercent").get<int>() << "%, " << j.at(p + "TempC").get<int>() << " C";
         }
+        if (j.at("customOff").get<bool>())
+            out << "\r\n      The EC controls the fans on battery; custom fan curves resume on AC power";
     }
     return out.str();
 }

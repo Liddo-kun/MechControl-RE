@@ -54,6 +54,12 @@ Files last saved by a C# release older than v1.6.0 may not carry over. A profile
 with a failsafe trigger below 50 C does not load and has to be saved again, and a
 thermal trip recorded in the older format is not restored.
 
+## Fans on battery
+
+On battery the EC turns custom CPU and fan control off and runs the fans itself, so custom
+fan curves and Link Fans have no effect. The **Fan Control** tab says so. When the adapter is
+plugged in again, the EC turns custom control back on and MechControl applies the profile again.
+
 ## Battery charge limit
 
 **Battery > Charge Limit** stops charging at the level you choose and resumes five points
