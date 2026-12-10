@@ -569,6 +569,46 @@ void Api::set_temp_target(int celsius) {
     auto after = temp_target();
     require(after && after->current == celsius, "temperature target readback");
 }
+// Read as mVolt+ 0.50.8 reads them: one register-read request (0x2EB3C140, op 0x15) for all the registers, verified on
+// RTX 50 only (re/notes/nvidia_hidden_temps.md). A reading is null where the GPU gives no valid value. Memory sites that
+// answer 0xBADF (no such unit, 8 of the 16 on a 256-bit card) cost 11 us each and are left out after the first read.
+config::Json Api::hidden_temps() {
+    static constexpr std::pair<const char*, uint32_t> gpu[]{{"hotspot", 0xad0aa0}, {"average", 0xad0aa4},
+                                                            {"ch0", 0xad0a90},     {"ch1", 0xad0a94},
+                                                            {"ch2", 0xad0a98},     {"ch3", 0xad0a9c},
+                                                            {"sysTsense", 0xad021c}};
+    constexpr size_t n = std::size(gpu);
+    if (!memory_checked_ && memory_sites_.empty())
+        for (uint32_t i = 0; i < 16; ++i) memory_sites_.push_back(0x9024c0 + (i >> 1) * 0x4000 + (i & 1) * 4);
+    auto b = packet(0x1808, 0x11808);
+    put(b, 4, uint32_t(n + memory_sites_.size()));
+    for (size_t i = 0; i < n + memory_sites_.size(); ++i) {
+        put(b, 8 + i * 0x18, 0x15);
+        put(b, 12 + i * 0x18, i < n ? gpu[i].second : memory_sites_[i - n]);
+    }
+    call_(0x2eb3c140, b);
+    version(b, 0x11808);
+    // Entries: u16 op, u16 status (0 = ok), u32 register, u64 that stays 0, u64 value.
+    auto raw = [&](size_t i) { return u32(b, 24 + i * 0x18); };
+    auto valid = [&](size_t i) { return u32(b, 8 + i * 0x18) == 0x15 && raw(i) >> 16 != 0xbadf; };
+    config::Json j;
+    for (size_t i = 0; i < n; ++i)
+        j[gpu[i].first] = valid(i) && (raw(i) >> 30 & 1) ? config::Json((raw(i) & 0xffff) / 256.0) : nullptr;
+    std::optional<int> hottest, coolest;
+    std::vector<uint32_t> present;
+    for (size_t i = n; i < n + memory_sites_.size(); ++i) {
+        if (raw(i) >> 16 != 0xbadf) present.push_back(memory_sites_[i - n]);
+        if (!valid(i)) continue;
+        int c = (int(raw(i) >> 16 & 0xff) - 20) * 2;
+        hottest = std::max(hottest.value_or(c), c);
+        coolest = std::min(coolest.value_or(c), c);
+    }
+    memory_sites_ = std::move(present);
+    memory_checked_ = true;
+    j["memoryHottest"] = hottest ? config::Json(*hottest) : nullptr;
+    j["memoryCoolest"] = coolest ? config::Json(*coolest) : nullptr;
+    return j;
+}
 std::optional<double> Api::inline_activity() {
     if (inline_unsupported_) return {};
     try {

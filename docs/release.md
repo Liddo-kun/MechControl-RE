@@ -33,6 +33,7 @@ on battery. The project page has a PowerShell command for this.
 ## Update notice
 
 The **About** tab, the first one the window opens on, shows the version, the system information
+(on an RTX 50 GPU also the hotspot, memory and other temperatures the NVIDIA driver hides)
 and links to the project's GitHub page and Discord server. **Sponsor** (GitHub Sponsors) and
 **Ko-fi** take donations if you want to support the project. Once a day, starting a minute after MechControl starts, it asks GitHub
 for the latest release. This is the only connection it makes to the internet. When a newer

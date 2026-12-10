@@ -156,6 +156,10 @@ range before any write; a slot's is logged and skipped like a peripheral failure
 and the target need only NVAPI, so without `nv::Power` (an older GPU or unsupported BIOS
 limits) the controller uses a plain `nv::Api`; `nv::Power` replaces it when it opens.
 Status reads the target only while it is unknown, and never from a sleeping GPU.
+While the About tab is shown, each one-second sample on an RTX 50 GPU also reads the
+temperatures the driver's thermal channels hide (`Api::hidden_temps`: hotspot, GPU average,
+hottest and coolest memory site, GPU_CH0-3, SYS_TSENSE) in one NVAPI register-read request, as
+mVolt+ does (`re/notes/nvidia_hidden_temps.md`). It skips a sleeping GPU and writes nothing.
 `vf_curve.*` (in `ec`) applies a V/F curve: the VFE equation control records that differ from
 stock, one client offset per graphics point and, where the curve has one, the memory offset on
 every programmable memory point (in the same offsets write), with every check before the first write. The

@@ -123,6 +123,8 @@ public:
     // What a diagnostic report records: every reading above, each on its own, plus the driver's policy tables as it
     // returns them. Reads only. A reading the driver or this code refuses becomes {"error": text}.
     config::Json diagnostic();
+    // RTX 50 temperatures in degrees C that the driver's thermal channels hide (the About tab). Reads only.
+    config::Json hidden_temps();
     // One raw packet call on this GPU, for the V/F curve (vf_curve.*). Throws when the driver refuses it.
     void call(uint32_t id, Bytes& b) { call_(id, b); }
 
@@ -158,10 +160,14 @@ private:
     std::array<uint64_t, 32> inline_counts_{};
     int64_t inline_time_ = 0;
     Bytes status_;
+    std::vector<uint32_t> memory_sites_; // hidden_temps' memory sites, without those its first read found absent
+    bool memory_checked_ = false;
 };
 // Whether a GPU is of a generation these controls can work on: RTX 40 or later. RTX 30 BIOSes lack the tables
 // Bios::parse needs. In the PCI ID list RTX 30 ends at 0x25FB and RTX 40 starts at 0x2681.
 constexpr bool supported_generation(uint16_t device) { return device >= 0x2680; }
+// RTX 50 (GB20x): 0x2B85-0x2F58 in the PCI ID list; data-center chips follow from 0x3000.
+constexpr bool rtx50(uint16_t device) { return device >= 0x2b80 && device < 0x3000; }
 // Exact PCI-bound registry/recovery owner. The alternate key/path are fixture-only.
 class Store {
 public:

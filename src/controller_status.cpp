@@ -119,6 +119,7 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
         budget_at_ = GetTickCount64() + 5000;
         j["gpuBudget"] = gpu_budget();
     }
+    if (page == 6 && visible_) j["gpuTemps"] = gpu_temps();
     return j;
 }
 static Json maybe(std::optional<uint32_t> value) { return value ? Json(*value) : Json(nullptr); }
@@ -179,6 +180,24 @@ Json Controller::gpu_budget() {
         nv::Budget b;
         nvidia_work([&] { b = nvidia_->budget(); });
         j = {{"laptopWatts", b.f7 / 1000}, {"platformWatts", b.platform / 1000}};
+    } catch (const std::exception& e) {
+        j = reason(e.what());
+    }
+    thermal_->enforce(true);
+    return j;
+}
+// The About tab's RTX 50 temperatures that the driver hides (nv::Api::hidden_temps), on each one-second sample while
+// that tab is shown, never from a sleeping GPU. Null hides them: another GPU.
+Json Controller::gpu_temps() {
+    if (!vf_available_ || !hidden_temps_) return nullptr;
+    auto reason = [](const std::string& text) { return Json{{"reason", text}}; };
+    if (nvidia_busy_) return reason("NVIDIA operation in progress");
+    if (gpu_driver_uncertain_) return reason(nvidia_error_);
+    if (!gpu_awake()) return reason("GPU asleep, not read");
+    Json j;
+    try {
+        auto& api = vf_api(); // Connects where nothing has yet.
+        nvidia_work([&] { j = api.hidden_temps(); });
     } catch (const std::exception& e) {
         j = reason(e.what());
     }

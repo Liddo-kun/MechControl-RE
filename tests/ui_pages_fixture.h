@@ -10,6 +10,7 @@ struct UiPageState {
     std::atomic<bool> fail_gpu = false, asleep = false;
     std::atomic<int> budgets = 0;
     std::atomic<int> vf_calls = 0; // V/F curve packets sent to the driver
+    std::atomic<int> register_reads = 0, registers = 0; // RTX 50 temperature reads, and the last one's register count
     UiPageState() {
         for (auto [a, v] : std::initializer_list<std::pair<int, int>>{
                  {0x740, 26},  {0x741, 1},    {0x727, 128}, {0x7D2, 1},  {0x783, 100}, {0x784, 150},  {0x785, 100},
@@ -59,9 +60,27 @@ class UiPageGpu final : public mech::nv::Power {
     int requested_ = 95, target_ = 83;
     vf_fixture::Driver driver_; // the V/F curve packets
     mech::nv::Api api_{[this](uint32_t id, mech::nv::Bytes& b) {
+        if (id == 0x2eb3c140) return temperatures(b);
         ++state_->vf_calls;
         driver_.call(id, b);
     }};
+    // The RTX 50 temperature registers as an RTX 5090 Laptop GPU answers them at idle: eight memory sites present, the
+    // other eight 0xBADF (re/notes/nvidia_hidden_temps.md).
+    void temperatures(mech::nv::Bytes& b) {
+        using mech::nv::u32;
+        ++state_->register_reads;
+        state_->registers = int(u32(b, 4));
+        const std::map<uint32_t, double> gpu{{0xad0a90, 48.2}, {0xad0a94, 46.0}, {0xad0a98, 47.1}, {0xad0a9c, 50.2},
+                                             {0xad0aa0, 50.2}, {0xad0aa4, 47.2}, {0xad021c, 39.6}};
+        for (uint32_t i = 0; i < u32(b, 4); ++i) {
+            size_t p = 8 + i * 0x18;
+            uint32_t reg = u32(b, p + 4), site = (reg - 0x9024c0) / 0x4000 * 2 + reg % 8 / 4;
+            mech::nv::put(b, p + 16,
+                          gpu.contains(reg) ? 1u << 30 | uint32_t(gpu.at(reg) * 256 + 0.5)
+                          : site >= 8       ? 0xbadf2014
+                                            : (site ? 0x2c2c2c2c : 0x2a2a2a2a));
+        }
+    }
 
 public:
     explicit UiPageGpu(std::shared_ptr<UiPageState> s) : state_(std::move(s)) {

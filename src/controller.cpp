@@ -106,6 +106,7 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
     if (nvidia_hardware && features_.gpu_power()) {
         nvidia_available_ = dlppc_available_ = device && nv::supported_generation(*device);
         temp_target_available_ = vf_available_ = device.has_value(); // Any generation; the driver decides.
+        hidden_temps_ = device && nv::rtx50(*device);
         char id[8]{};
         if (device) sprintf_s(id, "%04X", *device);
         if (!nvidia_available_)
@@ -115,7 +116,7 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
     if (device) optimus_platform_ = optimus::windows_platform(); // Both features need an NVIDIA GPU.
     nvidia_ = std::move(driver);
     if (nvidia_) {
-        nvidia_available_ = dlppc_available_ = temp_target_available_ = vf_available_ = true;
+        nvidia_available_ = dlppc_available_ = temp_target_available_ = vf_available_ = hidden_temps_ = true;
         gpu_unlocked_ = nvidia_->enabled;
         nvidia_min_watts_ = nvidia_->minimum_watts();
     }

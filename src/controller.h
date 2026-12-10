@@ -378,7 +378,8 @@ private:
         run(const VfIntro&), run(const GsyncKeyApply&), run(const AdvancedOptimusApply&), run(const PanelOnNvidia&);
     cli::Reply cli(const std::vector<std::string>&);
     config::Json status();
-    config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget();
+    config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget(),
+        gpu_temps();
     void apply_slot(const config::UserProfile&, const nv::ProfilePlan&, int, bool, bool);
     bool gpu_extend() const;
     int gpu_min() const;
@@ -434,6 +435,7 @@ private:
     // The temperature target works on any NVIDIA GPU whose driver has a client thermal policy.
     bool temp_target_available_ = false;
     bool vf_available_ = false;          // Any NVIDIA GPU; the driver decides on first use.
+    bool hidden_temps_ = false; // An RTX 50 GPU, by Windows' PCI device ID.
     std::filesystem::path vf_directory_; // Stock V/F records; empty: vf::store_directory().
     // The V/F curve this run last wrote, from the tab or a slot (stock is a curve without records), and its tune. A
     // slot Save stores them; the delayed GPU check writes the curve again after a GPU restart, which clears it.

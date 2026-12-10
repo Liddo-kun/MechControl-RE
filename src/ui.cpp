@@ -1569,61 +1569,42 @@ private:
         f.rect.right = s.fit(f.title, s.x, right + ref(21));
         s.close();
     }
-    // About, then System Identity, Temperatures and Power Delivery, as in the reference SystemInfoTab. Each section
-    // fits its contents; the readings are painted into their cells.
+    // The reference SystemInfoTab's sections as a grid: About, System Identity and Last Power-Off in a column as wide as
+    // the widest of them, and Temperatures and Power Delivery in a second one beside it. Where those do not fit
+    // beside, all are in one column. The readings are painted into their cells.
     void layoutInfo(Sections& s) {
+        int top = s.y;
         layoutAbout(s);
-        // A section starts at from, its content at left; close() returns its right edge.
-        int from = s.x, left = 0, right = 0;
+        // A section starts at from, its content at left; reach is the right edge the widest section so far needs.
+        int from = s.x, left = 0, reach = s.frames.back().rect.right;
         COLORREF black = palette().text;
-        std::array<RECT, 9> cells{};
+        std::array<RECT, infoCount> cells{};
         auto open = [&](const wchar_t* title) {
             s.open(title, from, 0);
             left = from + ref(21);
-            right = 0;
+            reach = std::max(reach, s.fit(title, from, 0));
         };
-        auto close = [&] {
-            auto& f = s.frames.back();
-            f.rect.right = s.fit(f.title, from, right + ref(21));
-            s.close();
-            return int(f.rect.right);
-        };
-        // Bold captions and their readings' cells. Index -1 is a source heading.
-        auto table = [&](const wchar_t* title, const std::vector<std::pair<int, std::wstring>>& rows) {
-            open(title);
-            int column = 0;
-            for (auto& [i, c] : rows)
-                if (i >= 0) column = std::max(column, s.extent(bold_, c));
-            column += left + ref(16);
-            for (auto& [i, c] : rows) {
-                if (i < 0) {
-                    if (&c != &rows.front().second) s.y += ref(8);
-                    right = std::max(right, s.say(c, left, s.y, black, heading_));
-                    s.y += s.line;
-                    continue;
-                }
-                s.say(c, left, s.y + ref(3), black, bold_);
-                cells[i] = {column, s.y + ref(3), column + infoWidth(s.dc, i), s.y + ref(3) + s.line};
-                right = std::max(right, int(cells[i].right));
-                s.y += s.line + ref(6);
-            }
-            close();
+        auto say = [&](const std::wstring& text, HFONT font) {
+            int height = s.height(font);
+            reach = std::max(reach, s.say(text, left, s.y, black, font, height) + ref(21));
+            s.y += height;
         };
         auto identity = identity_.is_object() ? identity_ : Json::object();
         auto board = w(identity.value("baseboard", std::string{})), cpu = w(identity.value("cpu", std::string{}));
-        int top = s.y, beside = s.x;
         if (!board.empty() || !cpu.empty()) {
             open(L"System Identity");
             if (!board.empty()) {
-                int headerHeight = s.height(header_);
-                right = s.say(board, left, s.y, black, header_, headerHeight);
-                s.y += headerHeight + ref(4);
+                say(board, header_);
+                s.y += ref(4);
             }
-            if (!cpu.empty()) {
-                right = std::max(right, s.say(cpu, left, s.y, black, font_));
-                s.y += s.line;
-            }
-            beside = close() + ref(24);
+            if (!cpu.empty()) say(cpu, font_);
+            s.close();
+        }
+        if (auto cause = w(state_.value("powerOff", std::string{})); !cause.empty()) {
+            open(L"Last Power-Off (from the EC)");
+            cause[0] = towupper(cause[0]);
+            say(cause, font_);
+            s.close();
         }
         // Temperature registers come from the model profile; the other readings use fixed registers.
         auto reg = [&](const char* key) {
@@ -1631,38 +1612,67 @@ private:
             if (state_.contains(key)) swprintf_s(t, L" [0x%03X]", state_[key].get<int>());
             return std::wstring(t);
         };
-        std::vector<std::pair<int, std::wstring>> temperatures{{0, L"CPU Temperature" + reg("cpuTempRegister") + L":"},
-                                                               {1, L"GPU Temperature" + reg("gpuTempRegister") + L":"}};
-        // Temperatures sits beside System Identity where it fits, and below it otherwise.
-        int captions = std::max(s.extent(bold_, temperatures[0].second), s.extent(bold_, temperatures[1].second)),
-            width = ref(21) + captions + ref(16) + std::max(infoWidth(s.dc, 0), infoWidth(s.dc, 1)) + ref(21),
-            below = s.y;
-        if (s.fit(L"Temperatures", beside, beside + width) <= s.right) {
-            from = beside;
-            s.y = top;
+        // A table's bold captions and the indexes of their readings' cells. Index -1 is a source heading.
+        using Rows = std::vector<std::pair<int, std::wstring>>;
+        Rows temperatures{{0, L"CPU Temperature" + reg("cpuTempRegister") + L":"},
+                          {1, L"GPU Temperature" + reg("gpuTempRegister") + L":"}};
+        // The RTX 50 registers the driver hides, once their first reading or the reason for none arrived.
+        if (gpuTemps_.is_object()) {
+            temperatures.emplace(temperatures.begin(), -1, L"EC");
+            temperatures.insert(temperatures.end(),
+                                {{-1, L"NVIDIA GPU Registers"}, {9, L"Hotspot:"}, {10, L"GPU Average:"},
+                                 {11, L"Memory, hottest:"}, {12, L"Memory, coolest:"}, {13, L"GPU_CH0:"},
+                                 {14, L"GPU_CH1:"}, {15, L"GPU_CH2:"}, {16, L"GPU_CH3:"}, {17, L"SYS_TSENSE:"}});
         }
-        table(L"Temperatures", temperatures);
-        s.y = std::max(s.y, below);
-        from = s.x;
-        std::vector<std::pair<int, std::wstring>> power{{2, L"Input Power, smoothed (One Euro):"},
-                                                        {3, L"Input Power, EC smoothed [0x700-0x701]:"},
-                                                        {4, L"Input Current [0x449] x Voltage [0x448]:"},
-                                                        {5, L"TGP Live / NPCF ACBT [0x788]:"},
-                                                        {6, L"DB Max Live / NPCF AMAT [0x7D5]:"}};
+        Rows power{{2, L"Input Power, smoothed (One Euro):"},
+                   {3, L"Input Power, EC smoothed [0x700-0x701]:"},
+                   {4, L"Input Current [0x449] x Voltage [0x448]:"},
+                   {5, L"TGP Live / NPCF ACBT [0x788]:"},
+                   {6, L"DB Max Live / NPCF AMAT [0x7D5]:"}};
         // Source headings only when the NVIDIA driver is a second source.
         if (state_.value("enabled", std::set<std::string>{}).contains("gpuPower") &&
             state_.value("nvidiaOffered", true)) {
             power.emplace(power.begin(), -1, L"EC");
             power.insert(power.end(), {{-1, L"NVIDIA Driver"}, {7, L"GPU Budget F7:"}, {8, L"CPU+GPU Budget TPP:"}});
         }
-        table(L"Power Delivery", power);
-        if (auto cause = w(state_.value("powerOff", std::string{})); !cause.empty()) {
-            open(L"Last Power-Off (from the EC)");
-            cause[0] = towupper(cause[0]);
-            right = s.say(cause, left, s.y, black, font_);
-            s.y += s.line;
-            close();
+        auto table = [&](const wchar_t* title, const Rows& rows) {
+            open(title);
+            int values = 0; // where the readings start: after the widest caption
+            for (auto& [i, c] : rows)
+                if (i >= 0) values = std::max(values, left + s.extent(bold_, c) + ref(16));
+            for (auto& [i, c] : rows) {
+                if (i < 0) {
+                    if (&c != &rows.front().second) s.y += ref(8);
+                    s.say(c, left, s.y, black, heading_);
+                    s.y += s.line;
+                    continue;
+                }
+                s.say(c, left, s.y + ref(3), black, bold_);
+                cells[i] = {values, s.y + ref(3), values + infoWidth(s.dc, i), s.y + ref(3) + s.line};
+                reach = std::max(reach, int(cells[i].right) + ref(21));
+                s.y += s.line + ref(6);
+            }
+            s.close();
+        };
+        // The tables go beside the first column where they fit, else below it.
+        size_t first = s.frames.size(), texts = s.texts.size();
+        int column = reach, below = s.y;
+        auto tables = [&](int x, int y) {
+            from = x, s.y = y, reach = 0;
+            table(L"Temperatures", temperatures);
+            table(L"Power Delivery", power);
+        };
+        tables(column + ref(12), top);
+        bool beside = reach <= s.right;
+        if (!beside) {
+            s.frames.resize(first);
+            s.texts.resize(texts);
+            tables(s.x, below);
         }
+        s.y = std::max(s.y, below);
+        // Each column's sections are as wide as its widest.
+        if (!beside) column = reach = std::max(column, reach);
+        for (size_t i = 0; i < s.frames.size(); ++i) s.frames[i].rect.right = i < first ? column : reach;
         if (s.place) infoCells_ = cells;
     }
     void paintPage(int index, HDC target, const RECT& area) {
@@ -1691,7 +1701,7 @@ private:
         if (index == aboutPage) {
             DrawIconEx(dc, aboutIcon_.left, aboutIcon_.top, aboutIcons_[0], aboutIcon_.right - aboutIcon_.left,
                        aboutIcon_.bottom - aboutIcon_.top, 0, nullptr, DI_NORMAL);
-            for (int i = 0; i < 9; ++i)
+            for (int i = 0; i < infoCount; ++i)
                 if (infoCells_[i].right > infoCells_[i].left) {
                     // The smoothed input power is the figure to read: bold and accented, with the EC's own readings
                     // below it muted.
@@ -3025,10 +3035,12 @@ private:
         if (j.contains("gpuError")) gpuError_ = L"GPU read failed: " + w(j["gpuError"].get<std::string>());
         if (j.contains("gpuLive")) live_ = j["gpuLive"];
         if (j.contains("gpuBudget")) gpuBudget_ = j["gpuBudget"];
+        if (j.contains("gpuTemps")) gpuTemps_ = j["gpuTemps"];
         if (IsWindowVisible(window_)) {
             int page = shownPage();
             if (readPage >= 0 || readPage == -1 || initial || page == 1 || page == 2 || j.contains("gpuError") ||
-                (page == aboutPage && j.contains("gpuBudget")) || ((page == 0 || page == displayPage) && advanced))
+                (page == aboutPage && (j.contains("gpuBudget") || j.contains("gpuTemps"))) ||
+                ((page == 0 || page == displayPage) && advanced))
                 bindPage(page);
             else if (ready_ && page == 0 && j.contains("gpuLive"))
                 refreshPower(); // Live readings repaint the table; the editor keeps its values.
@@ -3087,7 +3099,7 @@ private:
     // System Info's readings, formatted as in the reference. A reading repaints its own cell; one that no longer
     // fits its cell relays out the page.
     void refreshInfo() {
-        std::array<std::wstring, 9> texts;
+        std::array<std::wstring, infoCount> texts;
         texts.fill(L"--");
         if (lastSensors_) {
             auto& s = *lastSensors_;
@@ -3115,13 +3127,24 @@ private:
                 texts[8] = std::to_wstring(b.at("platformWatts").get<int>()) + L" W";
             }
         }
-        if (texts == infoText_) return;
+        if (const Json& t = gpuTemps_; t.is_object()) {
+            if (t.contains("reason")) texts[9] = L"-- (" + w(t.at("reason").get<std::string>()) + L")";
+            int i = 9;
+            for (const char* key :
+                 {"hotspot", "average", "memoryHottest", "memoryCoolest", "ch0", "ch1", "ch2", "ch3", "sysTsense"}) {
+                if (t.contains(key) && t[key].is_number())
+                    texts[i] = decimal(t[key].get<double>(), i == 11 || i == 12 ? 0 : 1) + L"°C";
+                ++i;
+            }
+        }
+        // Rows that appeared or went away need a new layout.
+        bool fits = (infoCells_[9].right > infoCells_[9].left) == gpuTemps_.is_object();
+        if (texts == infoText_ && fits) return;
         std::swap(texts, infoText_);
         auto window = pages_[aboutPage].window;
         auto dc = GetDC(window);
         auto previous = SelectObject(dc, font_);
-        bool fits = true;
-        for (int i = 0; i < 9; ++i)
+        for (int i = 0; i < infoCount; ++i)
             if (infoCells_[i].right > infoCells_[i].left &&
                 infoWidth(dc, i) != infoCells_[i].right - infoCells_[i].left)
                 fits = false;
@@ -3130,13 +3153,15 @@ private:
         if (!fits)
             layoutPage(pages_[aboutPage]);
         else
-            for (int i = 0; i < 9; ++i)
+            for (int i = 0; i < infoCount; ++i)
                 if (texts[i] != infoText_[i]) InvalidateRect(window, &infoCells_[i], FALSE);
     }
     // A reading's cell fits the reading and its widest usual value, so most changes only repaint the cell.
     int infoWidth(HDC dc, int i) const {
-        constexpr const wchar_t* usual[]{L"000°C", L"000°C", L"000 W", L"000 W", L"00.0 A x 00.0 V = 000 W",
-                                         L"000 W", L"000 W", L"000 W", L"000 W"};
+        constexpr const wchar_t* usual[infoCount]{
+            L"000°C",   L"000°C",   L"000 W",   L"000 W",   L"00.0 A x 00.0 V = 000 W", L"000 W",
+            L"000 W",   L"000 W",   L"000 W",   L"000.0°C", L"000.0°C",                 L"000°C",
+            L"000°C",   L"000.0°C", L"000.0°C", L"000.0°C", L"000.0°C",                 L"000.0°C"};
         SelectObject(dc, i == 2 ? bold_ : font_);
         SIZE a{}, b{};
         GetTextExtentPoint32W(dc, usual[i], int(wcslen(usual[i])), &a);
@@ -4025,8 +4050,10 @@ private:
     RECT liveTable_{0, -1, 0, -1}, coolerSwatch_{};
     std::array<RECT, 3> swatches_{};
     std::wstring coolerStatus_ = L"Disconnected", coolerFirmware_;
-    std::array<RECT, 9> infoCells_{};
-    std::array<std::wstring, 9> infoText_;
+    // The About tab's readings: 0-8 EC and driver power, 9-17 the RTX 50 registers (Controller::gpu_temps).
+    static constexpr int infoCount = 18;
+    std::array<RECT, infoCount> infoCells_{};
+    std::array<std::wstring, infoCount> infoText_;
     int batteryLines_ = 10;        // Lines of battery telemetry.
     bool chargeOffered_ = true;    // The Battery page has its Charge Limit section.
     bool autoBootOffered_ = false; // The Battery page has its AC Auto Boot section.
@@ -4065,7 +4092,7 @@ private:
     int target_ = 0;
     std::uint64_t sequence_ = 0, busySequence_ = 0;
     ULONGLONG lastError_ = 0;
-    Json state_ = Json::object(), peripheralState_ = Json::object(), identity_, gpuTelemetry_, live_, gpuBudget_,
+    Json state_ = Json::object(), peripheralState_ = Json::object(), identity_, gpuTelemetry_, live_, gpuBudget_, gpuTemps_,
          devices_ = Json::array();
     std::map<int, std::pair<Json, ChartOptions>> boundCharts_;
     std::array<bool, pageCount> boundPages_{};

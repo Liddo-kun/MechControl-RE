@@ -309,14 +309,22 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
           "a connected cooler enables its settings and shows the requested ones");
     capture(L"liquid-cooler");
     fixture->asleep = true;
-    int budgets = fixture->budgets;
+    int budgets = fixture->budgets, registerReads = fixture->register_reads;
     page(6);
     wait([&] { return infoText_[0] == L"40°C" && infoText_[7] == L"-- (GPU asleep, not read)"; });
     check(fixture->budgets == budgets,
           "System Info reads the EC sensors but not the NVIDIA budget while the GPU sleeps");
+    wait([&] { return infoText_[9] == L"-- (GPU asleep, not read)"; });
+    check(fixture->register_reads == registerReads, "nor the RTX 50 temperature registers");
     fixture->asleep = false;
     read();
     wait([&] { return !busy_ && infoText_[7] == L"250 W" && infoText_[8] == L"350 W"; });
+    wait([&] { return fixture->register_reads >= registerReads + 2 && infoText_[17] == L"39.6°C"; });
+    check(infoText_[9] == L"50.2°C" && infoText_[10] == L"47.2°C" && infoText_[11] == L"48°C" &&
+              infoText_[12] == L"44°C" && infoText_[13] == L"48.2°C" && infoText_[16] == L"50.2°C" &&
+              fixture->registers == 15,
+          "the About tab shows the RTX 50 temperature registers, without the absent memory sites after one read");
+    capture(L"about-gpu-temperatures");
     // The About section: the daily check's setting goes through the controller to settings.json; Check now's answers
     // come through the production delivery, with the replies injected instead of asking GitHub.
     check(checked(updateCheckId) && !checking_ &&
