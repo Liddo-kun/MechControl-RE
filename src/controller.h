@@ -430,8 +430,10 @@ private:
     // DLPPC and the temperature target need only NVAPI; used while nvidia_ is unavailable (an older GPU or
     // unsupported BIOS limits).
     std::unique_ptr<nv::Api> api_;
-    bool nvidia_available_ = false, nvidia_busy_ = false, dlppc_available_ = false, dlppc_disabled_ = false,
-         on_ac_ = false;
+    bool nvidia_available_ = false, nvidia_busy_ = false, dlppc_available_ = false, dlppc_disabled_ = false;
+    // Windows' last power source, only to tell a plug or unplug from its battery percentage notifications. Whether the
+    // adapter is connected is read from the EC (0x490 bit 0) wherever it decides anything.
+    bool on_ac_ = false;
     // The temperature target works on any NVIDIA GPU whose driver has a client thermal policy.
     bool temp_target_available_ = false;
     bool vf_available_ = false;          // Any NVIDIA GPU; the driver decides on first use.

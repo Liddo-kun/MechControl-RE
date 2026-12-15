@@ -35,7 +35,7 @@ struct State {
                  {0x740, 26},   {0x741, 1},    {0x727, 128},  {0x7D2, 1},  {0x783, 100}, {0x784, 150},
                  {0x785, 100},  {0x463, 10},   {0x743, 7},    {0x744, 45}, {0x746, 15},  {0x745, 255},
                  {0x7A6, 0xA0}, {0x751, 0x90}, {0x7C5, 0xE0}, {0x7C6, 4},  {0x43E, 40},  {0x44F, 40},
-                 {0x464, 4},    {0x465, 42},   {0x46C, 4},    {0x46D, 20}})
+                 {0x464, 4},    {0x465, 42},   {0x46C, 4},    {0x46D, 20},  {0x490, 1}})
             bytes[a] = static_cast<uint8_t>(v);
         for (int i = 0; i < 16; ++i)
             for (int base : {0xF00, 0xF30}) {
@@ -1268,6 +1268,7 @@ void custom_off(const std::filesystem::path& root) {
     write_json(path / "userprofile_1.json", p, true);
     check(c.execute(SlotLoad{1}).code == 0 && c.linked(), "linked slot loaded before custom control goes off");
     auto now = GetTickCount64();
+    s.bytes[0x490] = 0; // The adapter goes, and the EC clears the bit.
     s.bytes[0x727] = 0x80;
     s.writes.clear();
     c.tick(now + 31000);
@@ -1288,10 +1289,49 @@ void custom_off(const std::filesystem::path& root) {
     auto on = c.execute(FanApply{f});
     check(on.code == 0 && on.applied && c.linked() && !table(),
           "turning Link Fans on reports an apply but writes no table while custom control is off");
+    s.bytes[0x490] = 1;
     s.bytes[0x727] = 0xC0;
+    s.writes.clear();
     c.tick(now + 62000);
-    check(logged("Custom control on again") == 1 && logged("Re-applying slot 1") == 1 && table() && shown(false),
-          "the slot is re-applied once custom control is back");
+    check(logged("Custom control on again") == 1 && logged("Re-applying slot 1") == 1 && table() && shown(false) &&
+              std::ranges::none_of(s.writes, [](const auto& w) { return w.first == 0x727; }),
+          "the slot is re-applied once the EC sets custom control again, without writing 0x727");
+}
+// Issue #10: init on battery (a start, or a resume after the EC lost its state) must not set 0x727 bit 6, which
+// the EC clears only at the next unplug and which keeps the custom fan table running on battery meanwhile.
+void custom_battery_init(const std::filesystem::path& root) {
+    auto path = root / "custom-battery-init";
+    Rig r(path, true, {}, {}, {}, [](State& s) { s.bytes[0x490] = 0; });
+    auto& s = *r.state;
+    auto& c = *r.controller;
+    c.execute(AcEvent{false}); // Windows' view, which the controller otherwise reads from this PC at construction.
+    auto logged = [&](const char* text) {
+        return std::ranges::count_if(r.diagnostics, [&](const auto& m) { return m.find(text) != std::string::npos; });
+    };
+    auto cume_writes = [&] {
+        return std::ranges::count_if(s.writes, [](const auto& w) { return w.first == 0x727; });
+    };
+    check(s.bytes[0x727] == 0x80 && s.bytes[0x741] == 1 && logged("0x727 bit 6 not set: on battery") == 1 &&
+              logged("Custom control off") == 1,
+          "a start on battery activates the EC but leaves 0x727 bit 6 clear");
+    auto p = profile();
+    p.fan->linked = true;
+    write_json(path / "userprofile_1.json", p, true);
+    check(c.execute(SlotLoad{1}).code == 0, "a slot loads on battery");
+    s.bytes[0x741] = 0; // The EC lost its state over hibernation.
+    s.writes.clear();
+    c.execute(Resume{});
+    auto now = GetTickCount64();
+    c.tick(now + 4000);
+    check(logged("EC activation lost") == 1 && s.bytes[0x741] == 1 && cume_writes() == 0 && s.bytes[0x727] == 0x80,
+          "a resume on battery re-initializes the EC without setting 0x727 bit 6");
+    s.bytes[0x490] = 1; // Plugged in; the EC leaves the bit clear.
+    s.writes.clear();
+    c.execute(AcEvent{true});
+    c.tick(now + 8000);
+    check(cume_writes() == 1 && s.bytes[0x727] == 0xC0 && logged("Adapter connected with 0x727 bit 6 clear") == 1 &&
+              logged("Custom control on again") == 1 && logged("Re-applying slot 1") >= 1,
+          "on the adapter the check sets 0x727 bit 6 and re-applies the slot");
 }
 void defaults_and_no_slot(const std::filesystem::path& root) {
     Rig r(root / "defaults");
@@ -2744,6 +2784,7 @@ int main(int argc, char** argv) {
         thermal(root);
         recovery(root);
         custom_off(root);
+        custom_battery_init(root);
         defaults_and_no_slot(root);
         startup_and_eligibility(root);
         capture_preservation(root);

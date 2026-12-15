@@ -248,7 +248,7 @@ void Controller::check_gpu() {
         apply_gpu(*last_gpu_);
         return;
     }
-    if (on_ac_) {
+    if (session_.transport().read(0x490) & 1) { // The adapter, as the EC sees it.
         auto g = gpu();
         nv::Budget budget;
         nvidia_work([&] { budget = nvidia_->budget(); });

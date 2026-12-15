@@ -405,11 +405,15 @@ bool Controller::initialize(std::vector<std::string>& errors) {
     // service's "off", which also clears a whisper level the driver left (re/register_reference.md section 10).
     std::vector<EcWrite> whisper{{0x7C5, 0x40, 0x60}};
     if (session_.transport().read(0x7C6) & 3) whisper.push_back({0x7C6, 0, 3});
+    // On battery the EC keeps 0x727 bit 6 clear and runs its own fan and power policy; setting it there would keep
+    // the custom table in force until the next unplug. watch_custom sets it once the adapter is connected.
+    std::vector<EcWrite> management{{0x726, 128, 128}};
+    if (session_.transport().read(0x490) & 1) management.push_back({0x727, 64, 64});
     // Each reference init step runs even after an independent step fails.
     std::vector<std::vector<EcWrite>> steps = {{{0x709, 5}, {0x708, 1}},
                                                {ack ? EcWrite{0x741, 5} : EcWrite{0x741, 1, 5}},
                                                {{0x748, 129}},
-                                               {{0x726, 128, 128}, {0x727, 64, 64}},
+                                               management,
                                                whisper,
                                                {{0x7C7, uint8_t(cooler_flag_ ? 0x0E : 0x0C)}},
                                                {{0x706, 65}}};
@@ -444,6 +448,7 @@ bool Controller::initialize(std::vector<std::string>& errors) {
         }
         wait_(150);
     }
+    if (management.size() == 1) log += "\n  0x727 bit 6 not set: on battery";
     bool acknowledged = false;
     uint8_t state = 0;
     for (unsigned i = 0; i <= 30 && !acknowledged; ++i) {
@@ -487,12 +492,21 @@ bool Controller::recover(const char* reason) {
 }
 // When the charger is unplugged the EC clears 0x727 bit 6 (CUME) and 0x786 bit 7 but leaves 0x741 bit 0 set, then
 // ignores the custom fan table and runs its own fan policy (re/evidence/cume-battery, re/evidence/hydroc16-5080).
-// Only read here, never written: Link Fans stops its periodic writes while it is clear, and the slot is re-applied
-// once it is set again. The EC sets it again by itself when the charger is plugged back in (re/evidence/cume-battery).
+// Link Fans stops its periodic writes while it is clear, and the slot is re-applied once it is set again. The EC sets
+// it again when the charger is plugged back in (re/evidence/cume-battery), but that was seen only after init had set
+// it on AC. EC init leaves it clear on battery, so with the adapter present (0x490 bit 0, the EC's own state rather
+// than a late Windows notification) and the bit still clear, it is set here as init does.
 void Controller::watch_custom() {
     bool off;
     try {
-        off = !(session_.transport().read(0x727) & 0x40);
+        auto& ec = session_.transport();
+        off = !(ec.read(0x727) & 0x40);
+        if (off && (ec.read(0x490) & 1)) {
+            const EcWrite cume{0x727, 64, 64};
+            session_.guard->apply({&cume, 1});
+            off = !(ec.read(0x727) & 0x40);
+            if (!off) diagnostic_("Adapter connected with 0x727 bit 6 clear: set it as EC init does");
+        }
     } catch (const std::exception&) {
         return; // The caller's own reads report a failing EC; the next check reads it again.
     }
