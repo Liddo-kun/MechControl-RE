@@ -27,6 +27,7 @@ enum class ResultKind {
     update,
     updateFailed,
     perfKey,
+    keyboardBrightness,
     perfKeyFailed
 };
 struct ModelSelection {

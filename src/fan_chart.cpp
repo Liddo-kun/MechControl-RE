@@ -268,7 +268,6 @@ LRESULT CALLBACK chartProc(HWND window, UINT message, WPARAM wp, LPARAM lp) {
     }
     case chartGetMessage: *reinterpret_cast<config::Curve*>(lp) = c->curve; return 0;
     case WM_LBUTTONDOWN: {
-        if (c->options.read_only) return 0;
         c->selected = c->hit(window, GET_X_LPARAM(lp), GET_Y_LPARAM(lp));
         c->dragging = c->selected >= 0;
         if (c->dragging) SetCapture(window);

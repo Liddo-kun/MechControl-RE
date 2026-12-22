@@ -19,13 +19,16 @@ void listen(std::shared_ptr<Delivery> delivery) {
             auto service = wmi::connect();
             wmi::ComPtr<IEnumWbemClassObject> events;
             winrt::check_hresult(service->ExecNotificationQuery(
-                wmi::Bstr(L"WQL"), wmi::Bstr(L"SELECT * FROM AcpiTest_EventULong WHERE ULong = 176"),
+                wmi::Bstr(L"WQL"), wmi::Bstr(L"SELECT * FROM AcpiTest_EventULong WHERE ULong = 176 OR ULong = 185"),
                 WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &events));
             for (;;) {
                 wmi::ComPtr<IWbemClassObject> event;
                 ULONG returned = 0;
                 winrt::check_hresult(events->Next(WBEM_INFINITE, 1, &event, &returned));
-                if (returned) delivery->post({ResultKind::perfKey});
+                if (!returned) continue;
+                auto code = wmi::uint32_property(event.Get(), L"ULong");
+                if (code == 0xB0) delivery->post({ResultKind::perfKey});
+                if (code == 0xB9) delivery->post({ResultKind::keyboardBrightness});
             }
         } catch (const winrt::hresult_error& e) {
             delivery->post({ResultKind::perfKeyFailed, 0, e.message().c_str()});

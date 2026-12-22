@@ -6,6 +6,7 @@
 #include "peripherals.h"
 #include "ble.h"
 #include "optimus.h"
+#include "button_light.h"
 #include <algorithm>
 #include <variant>
 
@@ -88,6 +89,11 @@ struct LightingApply {
 };
 struct LightingIdle {
     int seconds;
+};
+struct KeyboardBrightness {};
+// Application setting: the performance button's color follows the profile; see Controller::refresh_button.
+struct ButtonLinkApply {
+    bool enabled;
 };
 struct DimmingApply {
     bool enabled;
@@ -186,7 +192,7 @@ using ControlCommand =
                  CoolerRequest, BatteryPage, UiRead, UiPage, UiPreflight, FanMaster, FanEdit, FanRead, PowerTransition,
                  EcBypassApply, CoolerFlag, ChargeLimitApply, AcAutoBootApply, GpuKeepAwakeApply, UpdateCheckApply,
                  VoltageOffsetApply, VfRead, VfApply, VfForget, VfIntro, GsyncKeyApply, AdvancedOptimusApply,
-                 PanelOnNvidia>;
+                 PanelOnNvidia, KeyboardBrightness, ButtonLinkApply>;
 // How the worker treats each command. Every command needs an entry: command_traits() fails to compile without one.
 struct CommandTraits {
     bool notification = false; // Lifecycle event, run even during the wait for a blocking device operation.
@@ -226,6 +232,10 @@ inline CommandTraits traits(const AdvancedOptimusApply&) { return {.stale = tab:
 inline CommandTraits traits(const PanelOnNvidia&) { return {.posts = false}; }
 inline CommandTraits traits(const LightingApply&) { return {.stale = tab::lighting}; }
 inline CommandTraits traits(const LightingIdle&) { return {.stale = tab::lighting}; }
+inline CommandTraits traits(const KeyboardBrightness&) {
+    return {.posts = false, .if_written = true, .stale = tab::lighting};
+}
+inline CommandTraits traits(const ButtonLinkApply&) { return {.present = true}; }
 inline CommandTraits traits(const DimmingApply&) { return {.stale = tab::display}; }
 inline CommandTraits traits(const PeripheralRead&) { return {}; }
 inline CommandTraits traits(const CoolerRequest&) { return {}; }
@@ -322,6 +332,8 @@ public:
     void input_power_stop();
     // The checks replace the Windows side of Advanced Optimus before start().
     void optimus_platform(std::unique_ptr<optimus::Platform> platform) { optimus_platform_ = std::move(platform); }
+    // The checks replace button_light::show, which offers the feature, before start().
+    void button_show(std::function<bool(button_light::Mode)> show) { button_show_ = std::move(show); }
 
 private:
     uint8_t read(const char*);
@@ -375,7 +387,8 @@ private:
         run(const PowerTransition&), run(const EcBypassApply&), run(const CoolerFlag&), run(const ChargeLimitApply&),
         run(const AcAutoBootApply&), run(const GpuKeepAwakeApply&), run(const UpdateCheckApply&),
         run(const VoltageOffsetApply&), run(const VfRead&), run(const VfApply&), run(const VfForget&),
-        run(const VfIntro&), run(const GsyncKeyApply&), run(const AdvancedOptimusApply&), run(const PanelOnNvidia&);
+        run(const VfIntro&), run(const GsyncKeyApply&), run(const AdvancedOptimusApply&), run(const PanelOnNvidia&),
+        run(const KeyboardBrightness&), run(const ButtonLinkApply&);
     cli::Reply cli(const std::vector<std::string>&);
     config::Json status();
     config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget(),
@@ -400,6 +413,10 @@ private:
     void watch_bypass();
     void cooler_flag(bool connected);
     void ensure_cooler_flag(const char* when);
+    void refresh_button();
+    void forget_button() { // Something else may have changed the light since.
+        if (button_shown_ != button_light::Mode::custom) button_shown_.reset();
+    }
     config::Json advanced_status() const;
     void open_api(bool& available, const std::string& unavailable, const char* feature);
     void open_dlppc();
@@ -477,6 +494,11 @@ private:
     ULONGLONG optimus_at_ = 0;         // The display-mode check after a resume.
     ULONGLONG display_service_at_ = 0; // NVIDIA's display service is started again, after startup stopped it.
     bool display_pending_ = false; // A check box changed the key or entry; no live GPU restart until Windows restarts.
+    // The performance button's light: null where the BIOS does not show it; see refresh_button.
+    std::function<bool(button_light::Mode)> button_show_;
+    std::optional<button_light::Mode> button_shown_ = button_light::Mode::custom; // Empty: not known.
+    bool button_check_ = false;                                                   // Compare the CPU limits next tick.
+    int button_tries_ = 0;                                                        // Of the color wanted now.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.
     EcSession& session_;
     const config::Validation& features_;
@@ -503,7 +525,6 @@ private:
     std::unique_ptr<ThermalProtection> thermal_;
     config::FanSettings fan_intent_;
     std::optional<config::UserProfile> saved_profile_;
-    std::optional<config::Curve> written_cpu_, written_gpu_; // Last complete write, never hardware readback confidence.
     FanApplication fan_application_ = FanApplication::unapplied;
     bool fan_review_required_ = false;
     int active_slot_ = 0, epoch_ = 0, last_duty_ = -1, last_cpu_ramp_ = -1, last_gpu_ramp_ = -1;

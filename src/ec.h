@@ -64,6 +64,8 @@ public:
     // Clears the EC's backlight source bit (ec_backlight) and reads it back: through bios, the BIOS's own method,
     // where given, else by writing that bit alone. Returns false, writing nothing, when the bit is already clear.
     bool backlight_to_gpu(const std::function<void()>& bios);
+    // Sets or clears the EC's button light hold bit (button_light_hold) alone, and reads it back.
+    void button_light_hold(bool on);
     std::function<bool()> recover;
 
 private:
@@ -118,6 +120,12 @@ inline constexpr uint8_t bit = 8;
 namespace ec_backlight {
 inline constexpr int address = 0x456;
 inline constexpr uint8_t bit = 0x20;
+}
+// While set, a mode or fan boost change does not raise ACPI event 0x90, so the performance button's light stays as it
+// is (button_light.h). The EC's own power-on reset sets it. The rest of the byte is the EC's.
+namespace button_light_hold {
+inline constexpr int address = 0x72B;
+inline constexpr uint8_t bit = 4;
 }
 // The single-zone RGB keyboard the EC drives (re/register_reference.md 6.1). Where there is a logo instead, these
 // same addresses are the profile's logo registers.

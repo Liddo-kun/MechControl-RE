@@ -27,6 +27,8 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
               {"gpuKeepAwake", store_.settings().gpu_keep_awake},
               {"updateCheck", store_.settings().update_check},
               {"vfIntro", store_.settings().vf_intro}};
+    if (button_show_)
+        j["buttonLink"] = {{"enabled", store_.settings().button_link}, {"colors", session_.button_colors}};
     if (vf_available_) j["vfSaved"] = vf_saved(); // for the V/F Curve tab's status
     if (read) j["readPage"] = page;
     if (read && page < 0) {
@@ -75,11 +77,7 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
     j["fan"] = fan_intent_;
     j["advanced"] = advanced_status();
     if (read && (page == 2 || page == -2)) j["thermal"] = thermal_->state();
-    if (page == 1 && linked_) {
-        j["writtenCpu"] = nullable(written_cpu_);
-        j["writtenGpu"] = nullable(written_gpu_);
-        j["linkedStatus"] = linked_status_;
-    }
+    if (page == 1 && linked_) j["linkedStatus"] = linked_status_;
     // Independent groups never erase a successful sibling read or manufacture zero intent.
     if (read && page == 0) {
         try {

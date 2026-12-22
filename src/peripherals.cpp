@@ -370,6 +370,29 @@ void Lighting::change(int z, const Zone& v, bool flash, bool color_only) {
         state_.logo = v;
     store_.save_lighting(state_);
 }
+bool Lighting::cycle_keyboard_brightness(ULONGLONG now) {
+    // The EC handles its own keyboard. A HID keyboard needs the host to act on event 0xB9.
+    if (keyboard_on_ec() || !available(0) || !state_.keyboard) return false;
+    Zone z = *state_.keyboard;
+    bool lit = z.enabled && z.brightness > 0 && (z.r || z.g || z.b);
+    // Take the next higher OEM step even from an arbitrary slider value. Only the per-key report builder
+    // halves the slider value on the wire (re/register_reference.md 7).
+    int next = 0;
+    for (int level : {8, 22, 36, 50}) {
+        int brightness = per_key_ ? level * 2 : level;
+        if (!lit || brightness > z.brightness) {
+            next = brightness;
+            break;
+        }
+    }
+    z.enabled = next != 0;
+    if (next) z.brightness = next; // Off keeps the slider value, as on the EC keyboard.
+    if (!z.r && !z.g && !z.b) z.r = z.g = z.b = 255; // A new installation has no color yet.
+    change(0, z, false, lit && !sleeping_);
+    brightness_key_at_ = now;
+    log_("Keyboard brightness key (0xB9): " + std::to_string(next));
+    return true;
+}
 void Lighting::apply(const LightingSettings& s) {
     for (auto [z, v] : {std::pair{3, s.logo}, {0, s.keyboard}, {2, s.light_bar}})
         if (available(z)) try {
@@ -431,6 +454,9 @@ void Lighting::tick(ULONGLONG now, std::optional<DWORD> idle_ms) {
         LASTINPUTINFO input{sizeof(input)};
         idle_ms = GetLastInputInfo(&input) ? GetTickCount() - input.dwTime : 0;
     }
+    // A WMI key need not appear in GetLastInputInfo.
+    if (brightness_key_at_ && now - brightness_key_at_ < *idle_ms)
+        idle_ms = static_cast<DWORD>(now - brightness_key_at_);
     if (!sleeping_ && *idle_ms >= static_cast<uint32_t>(state_.idle_seconds) * 1000u) {
         sync(); // What the keyboard returns to is what it shows now.
         sleeping_ = true;

@@ -1,5 +1,6 @@
 #include "ec_session.h"
 #include "worker.h"
+#include "button_light.h"
 #include <iostream>
 #include <algorithm>
 #include <atomic>
@@ -382,6 +383,34 @@ void worker_owner(const std::filesystem::path& scratch) {
     require(log.first() && !Log(scratch / L"worker.log").first(),
             "only a log's first session is the one that records the EC's RAM unasked");
 }
+void button_light_checks() {
+    auto p = profile(L"IDY_7Y.json");
+    auto s = machine();
+    s->bytes[0x72B] = 1;
+    EcTransport ec(std::make_unique<Fake>(s));
+    WriteGuard g(ec, p, false, [](unsigned) {});
+    refuses([&] { g.admit(0x72B); }, "0x72B has no general write");
+    g.button_light_hold(true);
+    require(s->bytes[0x72B] == 5, "the button light hold sets its bit alone");
+    s->calls.clear();
+    refuses([&] { button_light::show(ec, g, button_light::Mode::turbo); }, "no button color without Custom mode");
+    require(writes(*s).empty(), "which writes nothing");
+    s->bytes[0x727] = 0xC0;
+    refuses([&] { button_light::show(ec, g, button_light::Mode::turbo); }, "an EC whose events do not follow is refused");
+    require(s->bytes[0x727] == 0xC0 && !(s->bytes[0x751] & 0x90), "after which its mode is as before");
+    // Synthetic AML in the shape of both BIOSes seen: event 0x90 calls a method that reads the mode for some customers.
+    auto offered = [](std::string event, std::string body) {
+        std::string t(36, 0);
+        for (auto& [name, code] : std::map<std::string, std::string>{{"QKUD", body}, {"_Q90", event}})
+            t += std::string("\x14") + char(0x40 | ((code.size() + 7) & 15)) + char((code.size() + 7) >> 4) + name +
+                 std::string(1, 0) + code;
+        return button_light::supported({reinterpret_cast<const uint8_t*>(t.data()), t.size()}, 0xD7);
+    };
+    std::string modes = "CUME\xA0TBMEUFME";
+    require(offered("QKUD", "\x93MOID\x0A\x05\x93MOID\x0A\x17" + modes), "a listed customer has the light");
+    require(!offered("QKUD", "\x93MOID\x0A\x05\x93MOID\x0A\x20" + modes), "an unlisted customer has not");
+    require(!offered("PMSF", modes) && !offered("QKUD", "CUME"), "no light without its handler or the mode bits");
+}
 void ended_worker(const std::filesystem::path& scratch) {
     Log log(scratch / L"ended.log");
     auto delivery = std::make_shared<Delivery>();
@@ -554,6 +583,7 @@ int wmain() {
         require(std::filesystem::is_directory(config::executable_directory() / L"Profiles/MECHREVO"),
                 "profiles staged beside executable rather than source fallback");
         abi_and_guard();
+        button_light_checks();
         snapshots_and_startup();
         worker_owner(scratch);
         ended_worker(scratch);

@@ -18,6 +18,7 @@ public:
     bool available(int) const;
     void zone(int, const config::Zone&, bool flash = false, bool color_only = false);
     void change(int, const config::Zone&, bool flash = false, bool color_only = false);
+    bool cycle_keyboard_brightness(ULONGLONG now);
     config::Zone logo();
     void apply(const config::LightingSettings&);
     void capture(config::LightingSettings&);
@@ -49,7 +50,7 @@ private:
     bool hardware_, sleeping_ = false;
     bool per_key_ = false; // The keyboard's controller is an ITE 8291 that takes a color for each key.
     bool four_zone_ = false; // The keyboard has four zones, each with its own color.
-    ULONGLONG resume_at_ = 0;
+    ULONGLONG resume_at_ = 0, brightness_key_at_ = 0;
     Send output_;
     std::function<void(std::function<void()>)> run_io_;
     std::function<void(const std::vector<EcWrite>&)> batch_;

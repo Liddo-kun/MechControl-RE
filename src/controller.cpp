@@ -619,6 +619,17 @@ std::vector<std::string> Controller::start() {
         diagnostic_(cooler_ ? "Liquid cooler support enabled (0x7A4 bit 7 set)"
                             : "Liquid cooler support not shown (0x7A4 bit 7 clear or unread)");
     }
+    if (peripheral_hardware_ && !button_show_) try {
+            auto id = session_.transport().read(button_light::customer);
+            if (button_light::supported(button_light::read_dsdt(), id))
+                button_show_ = [this](button_light::Mode mode) {
+                    return button_light::show(session_.transport(), *session_.guard, mode);
+                };
+            diagnostic_(std::string("[Button light] ") + (button_show_ ? "Offered" : "Not offered: the BIOS has none") +
+                        " (customer " + hex_text(id & 0x3F) + ")");
+        } catch (const std::exception& ex) {
+            diagnostic_(std::string("[Button light] Not offered: ") + ex.what());
+        }
     optimus_start(); // A GPU restart it makes comes before anything connects to the driver.
     if (nvidia_available_ && (nv::Store::saved() || store_.settings().disable_dlppc)) {
         try {
@@ -829,6 +840,37 @@ void Controller::boost(bool value) {
         if (thermal_->verified(Fan) && matches(Fan)) return;
     }
     batch({fan_boost_write(session_.profile, value)});
+}
+// With the setting on, slots 3, 4 and 5, which the performance key loads, show the button color of Office, Gaming and
+// Turbo; everything else shows Custom's. The tick after each change compares the CPU limits the EC runs with those
+// requested: had it seen the other mode, it would keep that mode's limits until they are written again.
+void Controller::refresh_button() {
+    using button_light::Mode;
+    auto& ec = session_.transport();
+    const auto& p = session_.profile;
+    auto limits_kept = [&] {
+        return ec.read(0x46A) == ec.read(p.reg("PL1")) && ec.read(0x46B) == ec.read(p.reg("PL2"));
+    };
+    auto wanted = store_.settings().button_link && active_slot_ >= 3 ? Mode(active_slot_ - 2) : Mode::custom;
+    try {
+        if (std::exchange(button_check_, false) && !limits_kept() && !thermal_->holds(Cpu)) {
+            batch(cpu_writes(p, cpu()));
+            diagnostic_("[Button light] The EC took the shown mode's CPU limits; wrote the requested ones again");
+        }
+        if (wanted == button_shown_ || resume_at_ || reapply_ || custom_off_ || thermal_->tripped()) return;
+        button_check_ = wanted != Mode::custom && features_.cpu_power() && limits_kept();
+        // Too late or the EC was busy: the next tick tries again, five times at most.
+        bool shown = button_show_(wanted);
+        if (!shown && ++button_tries_ < 5) return;
+        static constexpr const char* names[]{"Custom", "Office", "Gaming", "Turbo"};
+        diagnostic_(std::string("[Button light] ") + (shown ? "Shows the color of " : "Gave up after five tries on ") +
+                    names[int(wanted)]);
+    } catch (const std::exception& ex) {
+        diagnostic_(std::string("[Button light] Not set: ") + ex.what());
+        watch_custom();
+    }
+    button_shown_ = wanted; // After a failure too: no more tries until it changes.
+    button_tries_ = 0;
 }
 void Controller::battery(int mode) {
     if (!features_.battery()) throw std::runtime_error("Battery control unavailable");
@@ -1117,8 +1159,6 @@ void Controller::fans(const FanSettings& f) {
     } else {
         try {
             batch(w);
-            written_cpu_ = c;
-            written_gpu_ = g;
             fan_application_ = FanApplication::applied;
         } catch (...) {
             fan_application_ = FanApplication::partial;
@@ -1143,8 +1183,6 @@ void Controller::link(std::optional<int> c, std::optional<int> g) {
     auto cpu = linked_curve(duty, cr), gpu = linked_curve(duty, gr);
     try {
         batch(fan_curve_writes(session_.profile, cpu, gpu, true, latch_mask_));
-        written_cpu_ = std::move(cpu);
-        written_gpu_ = std::move(gpu);
         fan_application_ = FanApplication::applied;
     } catch (...) {
         fan_application_ = FanApplication::partial;
@@ -1239,6 +1277,7 @@ UserProfile Controller::capture(int slot) {
 }
 void Controller::recover_settings() {
     reapply_ = false;
+    forget_button();
     thermal_->enforce();
     if (lighting_) lighting_->restore_ec_bar();
     int slot = active_slot_ ? active_slot_ : store_.settings().last_slot;
@@ -1396,6 +1435,7 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         }
         thermal_->enforce(true);
     }
+    if (button_show_) refresh_button();
     poll_battery(now);
     charge_limit(now);
     if (linked_ && !custom_off_) {
@@ -1527,6 +1567,12 @@ ControlResult Controller::run(const AcEvent& c) {
 }
 ControlResult Controller::run(const PowerTransition& c) {
     if (c.kind == PowerTransition::suspend && lighting_) lighting_->sync(); // Resume restores the saved intent.
+    // The color stays until the next mode change, which the BIOS then shows as usual.
+    if (c.kind == PowerTransition::shutdown && button_show_) try {
+            session_.guard->button_light_hold(false);
+        } catch (const std::exception& ex) {
+            diagnostic_(std::string("[Button light] ") + ex.what());
+        }
     if (clear_bypass(c.kind == PowerTransition::display_off ? "display off"
                      : c.kind == PowerTransition::suspend   ? "sleep"
                                                             : "exit or Windows shutdown"))
@@ -1542,6 +1588,7 @@ ControlResult Controller::run(const Resume&) {
     watchdog_ = resume_at_;
     gpu_check_at_ = GetTickCount64() + 8000;
     optimus_at_ = GetTickCount64() + 6000;
+    forget_button(); // Waking shows Custom's color.
     if (lighting_) lighting_->resume(GetTickCount64());
     return {};
 }
@@ -1726,11 +1773,20 @@ ControlResult Controller::run(const LightingApply& c) {
     lighting_->change(c.zone, c.settings, c.flash, c.color_only);
     return {.text = "Lighting applied; intent updated, persistence failures are logged", .applied = true};
 }
+ControlResult Controller::run(const KeyboardBrightness&) {
+    if (!lighting_) return {};
+    writes_started_ = true;
+    return {.applied = lighting_->cycle_keyboard_brightness(GetTickCount64())};
+}
 ControlResult Controller::run(const LightingIdle& c) {
     if (!lighting_) throw std::runtime_error("Lighting owner unavailable");
     lighting_->idle(c.seconds);
     store_.save_lighting(lighting_->intent());
     return {.text = "Lighting idle intent updated; persistence failures are logged"};
+}
+ControlResult Controller::run(const ButtonLinkApply& c) {
+    store_.set_button_link(c.enabled); // The next tick shows it.
+    return {.text = c.enabled ? "Button color linked to the profile" : "Button color not linked", .applied = true};
 }
 ControlResult Controller::run(const DimmingApply& c) {
     dimming(c.enabled);

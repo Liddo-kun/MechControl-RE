@@ -10,8 +10,8 @@ inline constexpr std::array<int, 3> slots{3, 4, 5};
 // The slot a press loads: the next saved one of slots after the active slot, wrapping, or the first saved one when
 // the active slot is not among them. 0 when none is saved. saved[i] is slot i + 1.
 int next(int active, const std::array<bool, 5>& saved);
-// Waits for the event on a thread of its own, which posts ResultKind::perfKey for each press, or
-// ResultKind::perfKeyFailed with what failed, for the log, and ends. Nothing waits for it: the thread stays blocked
-// in WMI until the process exits, and the delivery drops a press that comes after the window closed.
+// The same WMI subscription delivers the performance key and keyboard brightness cycle (0xB9).
+// On failure the thread posts perfKeyFailed for the log and ends. Otherwise it stays blocked in WMI until
+// process exit; Delivery drops a press that comes after the window closed.
 void listen(std::shared_ptr<Delivery> delivery);
 }

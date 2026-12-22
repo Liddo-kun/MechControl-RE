@@ -271,11 +271,27 @@ detached thread through WinHTTP (delay-loaded, with 15 s timeouts). The thread p
 `Delivery`, which drops a reply that comes after shutdown, so nothing waits for it. The UI compares
 the tag with `MECHCONTROL_VERSION` from CMake and, for an automatic check, shows a tray balloon once
 per newer version. Clicking the balloon opens the About tab. Pre-release tags never match.
-`perf_key.*` is the performance key. With activation set, the EC raises WMI event `0xB0`
+`perf_key.*` listens for two WMI events. With activation set, the performance key raises `0xB0`
 (`AcpiTest_EventULong`) instead of changing a mode, as for the OEM service, which cycles its modes on it.
-A detached thread waits for that event in WMI, without polling, and posts each press through `Delivery`.
+A detached thread waits without polling and posts each press through `Delivery`.
 The UI loads the next saved slot of 3, 4 and 5 after the selected one, through the same preflight as a
-click, and shows a tray balloon as it starts. A press while an operation runs is dropped.
+click, and shows a tray balloon as it starts. A performance key press while an operation runs is dropped.
+The keyboard brightness key (`0xB9`) instead queues a step on the worker. `Lighting` cycles a HID
+keyboard through four levels and off, saves the new intent and counts the press as idle-timer activity.
+It leaves keyboards driven by the EC alone.
+`button_light.*` sets the performance button's color, which the BIOS derives from the EC's mode and no
+register holds. It is offered where the DSDT's handler for ACPI event `0x90` reads the mode bits for
+this customer ID; there is no model list. A mode change raises event `0x88` (power policy) and 150 ms
+later `0x90` (light only). `show` starts a change with Custom selected, follows the EC's event queue
+(`0xD8`-`0xDE`) until `0x88` has gone out, and selects the wanted mode for about 8 ms around `0x90`. It
+then holds the color through `0x72B` bit 2, which stops `0x90` on fan boost and mode changes; exit
+releases it. It runs on the worker for about 0.2 s at raised priority with a high-resolution timer.
+With `linkButtonColor` on (a setting, off by default), `refresh_button` gives slots 3, 4 and 5 the
+Office, Gaming and Turbo colors and everything else Custom's. It runs from `tick`, which also repeats
+it after resume and after the slot is re-applied, tries up to five times when Windows ran it late or
+the EC was busy, and rewrites the CPU limits if the EC took the shown mode's. The box above the profile buttons is hidden
+where the light is not offered. `Profiles/boards.json` has the colors, painted over the three profile
+buttons, for boards where they were seen; others get the light without them.
 `peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. The keyboard is the
 first usage-1 ITE controller that is not one of the OEM app's light-bar products, some of which
 also report usage 1. A single-zone RGB

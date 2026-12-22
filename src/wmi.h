@@ -30,6 +30,14 @@ inline ComPtr<IWbemServices> connect() {
                                            RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE));
     return service;
 }
+inline uint32_t uint32_property(IWbemClassObject* object, const wchar_t* name) {
+    VARIANT v{}, n{};
+    winrt::check_hresult(object->Get(name, 0, &v, nullptr, nullptr));
+    auto hr = VariantChangeType(&n, &v, 0, VT_UI4);
+    VariantClear(&v);
+    winrt::check_hresult(hr);
+    return n.ulVal;
+}
 // Runs a method of the class on the instance at path; fill puts the inputs. Returns the output named result.
 inline uint32_t call(IWbemServices* service, const wchar_t* cls, const wchar_t* method, const wchar_t* path,
                      const std::function<void(IWbemClassObject*)>& fill, const wchar_t* result) {
@@ -39,13 +47,6 @@ inline uint32_t call(IWbemServices* service, const wchar_t* cls, const wchar_t* 
     winrt::check_hresult(signature->SpawnInstance(0, &input));
     fill(input.Get());
     winrt::check_hresult(service->ExecMethod(Bstr(path), Bstr(method), 0, nullptr, input.Get(), &output, nullptr));
-    VARIANT v, n;
-    VariantInit(&v);
-    VariantInit(&n);
-    winrt::check_hresult(output->Get(result, 0, &v, nullptr, nullptr));
-    auto hr = VariantChangeType(&n, &v, 0, VT_UI4);
-    VariantClear(&v);
-    winrt::check_hresult(hr);
-    return n.ulVal;
+    return uint32_property(output.Get(), result);
 }
 }

@@ -207,6 +207,16 @@ bool WriteGuard::backlight_to_gpu(const std::function<void()>& bios) {
         throw std::runtime_error("The EC's backlight source bit (0x456 bit 5) is still set after clearing it");
     return true;
 }
+void WriteGuard::button_light_hold(bool on) {
+    if (read_only_) throw std::runtime_error("EC diagnostic session is read-only");
+    constexpr auto address = mech::button_light_hold::address;
+    constexpr auto bit = mech::button_light_hold::bit;
+    auto current = ec_.read(address);
+    if (bool(current & bit) == on) return;
+    ec_.write(address, on ? current | bit : current & ~bit);
+    if (bool(ec_.read(address) & bit) != on)
+        throw std::runtime_error("The EC did not keep the button light hold bit (0x72B bit 2)");
+}
 config::Limit control_limit(const config::MachineProfile& p, const std::string& key) {
     if (auto i = p.limits.find(key); i != p.limits.end()) return i->second;
     // Controller per-key fallbacks, not UniversalDefaults' whole-map semantics.

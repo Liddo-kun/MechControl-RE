@@ -101,6 +101,9 @@ int main(int argc, char** argv) try {
                 !listed("") && !board_listed(boards, "noSuchFeature", "GXxHRXx"),
             "Unlisted boards, names inside longer words and unknown features do not match");
     fails([&] { board_listed(scratch / "missing.json", "acAutoBoot", "GXxHRXx"); });
+    require(board_button_colors(boards, "YAOSHI Series-X6AR55xY").size() == 3 &&
+                board_button_colors(boards, "X6HP45xU").empty(),
+            "Button colors only for boards where they were seen");
     auto matching = area("matching");
     auto machine = read_json(profiles / "IDY_7Y.json");
     machine["cpuVendor"] = "intel";

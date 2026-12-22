@@ -89,11 +89,8 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     report << std::endl;
     check(number(pl1Id) == state_["cpu"]["pl1"]["value"] && number(nvId) > 0,
           "first Show binds real CPU/current values without requiring Read");
-    auto empty = control(pages_[1].window, chartClass, L"CPU last write — empty fixture probe", 0, 999);
-    ChartOptions ro{true, true};
-    SendMessageW(empty, chartOptionsMessage, 0, reinterpret_cast<LPARAM>(&ro));
-    check(SendMessageW(empty, chartPointMessage, 0, 0) == 0,
-          "unseeded production/last-write chart contains no demonstration points");
+    auto empty = control(pages_[1].window, chartClass, L"CPU empty fixture probe", 0, 999);
+    check(SendMessageW(empty, chartPointMessage, 0, 0) == 0, "unseeded chart contains no demonstration points");
     DestroyWindow(empty);
     controls_.erase(999);
     wait([&] { return liveReason_.empty() && text(get(inputId + 1000)) == L"11.053 A"; });
@@ -153,6 +150,11 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
               text(get(voltageOffsetId + 1000)) == L"-48 mV",
           "an offered voltage offset shows the BIOS's request and range");
     capture(L"power-voltage");
+    // The performance button's color, where the controller offers it.
+    check(!IsWindowVisible(get(buttonLinkId)), "no button color box where the BIOS shows no color");
+    presentation(Json{{"buttonLink", {{"enabled", true}, {"colors", {"0x1DB954", "0x2F7BFF", "0xC94FE0"}}}}}, false);
+    check(IsWindowVisible(get(buttonLinkId)) && checked(buttonLinkId), "an offered button color has its box");
+    capture(L"button-link");
     // The Display tab: Local Dimming alone, then the G-SYNC key and Advanced Optimus as the controller offers them.
     page(displayPage);
     wait([&] { return state_.value("readPage", -3) == displayPage; });
@@ -214,16 +216,12 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     capture(L"fan-pending");
     read();
     wait([&] { return !busy_; });
-    check(!IsWindowVisible(get(debugCpuId)), "last-write charts are hidden outside linked mode");
     SendMessageW(get(linkId), BM_SETCHECK, BST_CHECKED, 0);
     command(linkId, BN_CLICKED);
-    wait([&] {
-        return !busy_ && state_.value("linked", false) && state_.contains("linkedStatus") &&
-               state_.contains("writtenCpu");
-    });
+    wait([&] { return !busy_ && state_.value("linked", false) && state_.contains("linkedStatus"); });
     pump();
-    check(IsWindowVisible(get(debugCpuId)) && linkedBar_.right > linkedBar_.left && !IsWindowEnabled(get(fanApplyId)),
-          "Link Fans shows its status and written curves and locks Apply");
+    check(linkedBar_.right > linkedBar_.left && !IsWindowEnabled(get(fanApplyId)) && !IsWindowEnabled(get(fanReadId)),
+          "Link Fans shows its status and locks Apply and Read");
     capture(L"fan-linked");
     SendMessageW(pages_[1].window, WM_VSCROLL, SB_BOTTOM, 0);
     pump();
@@ -273,7 +271,13 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     int keyboard = zoneBaseId;
     page(4);
     wait([&] { return peripheralState_.contains("zones") && IsWindowEnabled(get(keyboard + 5)); });
-    SendMessageW(get(keyboard + 2), UDM_SETPOS32, 0, 200);
+    auto typeGreen = [&] {
+        HWND box = get(keyboard + 1002);
+        SendMessageW(box, EM_SETSEL, 0, -1);
+        for (wchar_t digit : std::wstring_view(L"200")) SendMessageW(box, WM_CHAR, digit, 1);
+        check(text(box) == L"200", "RGB edit accepts three typed digits");
+    };
+    typeGreen();
     SendMessageW(get(keyboard + 4), TBM_SETPOS, TRUE, 40);
     SendMessageW(window_, WM_HSCROLL, TB_THUMBPOSITION, reinterpret_cast<LPARAM>(get(keyboard + 4)));
     SendMessageW(get(keyboard), BM_SETCHECK, BST_CHECKED, 0);
@@ -284,6 +288,10 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     });
     check(text(get(keyboard + 1004)) == L"40 %" && edited_.empty(),
           "keyboard color box and brightness slider apply to the zone");
+    delivery_->post({ResultKind::keyboardBrightness});
+    wait([&] { return text(get(keyboard + 1004)) == L"50 %"; });
+    check(text(get(keyboard + 1002)) == L"200" && checked(keyboard),
+          "keyboard brightness event updates the visible slider without changing the color");
     capture(L"lighting");
     // The fixture model has no cooler; a connected cooler's snapshot is delivered as the BLE owner would.
     page(5);
@@ -601,6 +609,7 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
         for (int p = 0; p <= vfPage; ++p) {
             page(p);
             wait([&] { return !busy_; });
+            if (p == 4) typeGreen();
             capture(L"page-" + std::to_wstring(p) + L"-" + std::to_wstring(dpi));
         }
     }

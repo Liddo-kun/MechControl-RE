@@ -9,7 +9,7 @@ inline constexpr UINT chartPointMessage =
 inline constexpr UINT chartSetMessage = WM_APP + 22; // lparam points to a Curve, copied synchronously; null clears.
 inline constexpr UINT chartGetMessage = WM_APP + 23; // lparam points to caller-owned Curve.
 struct ChartOptions {
-    bool read_only = false, interpolated = false;
+    bool interpolated = false;
     int duty_base = 0;
     bool operator==(const ChartOptions&) const = default;
 };

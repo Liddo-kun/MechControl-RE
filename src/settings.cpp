@@ -239,7 +239,7 @@ void to_json(Json& j, const Settings& v) {
         {"lastProfile", v.last_slot},        {"disableDlppc", v.disable_dlppc}, {"gpuKeepAwake", v.gpu_keep_awake},
         {"chargeLimit", v.charge_limit},     {"acAutoBoot", v.ac_auto_boot},    {"checkForUpdates", v.update_check},
         {"vfIntroShown", v.vf_intro},        {"gsyncKey", v.gsync_key},         {"advancedOptimus", v.advanced_optimus},
-        {"panelFirmware", v.panel_firmware}, {"thermalProtection", v.thermal}};
+        {"panelFirmware", v.panel_firmware}, {"thermalProtection", v.thermal},  {"linkButtonColor", v.button_link}};
     j["profileNames"] = Json::array();
     for (const auto& n : v.names) j["profileNames"].push_back(nullable(n));
 }
@@ -353,6 +353,7 @@ void ProfileStore::load_settings() {
             read_field(root, "vfIntroShown", s.vf_intro);
             read_field(root, "gsyncKey", s.gsync_key);
             read_field(root, "advancedOptimus", s.advanced_optimus);
+            read_field(root, "linkButtonColor", s.button_link);
             read_field(root, "panelFirmware", s.panel_firmware);
             if (auto i = root.find("thermalProtection"); i != root.end()) {
                 object(*i);
@@ -433,6 +434,7 @@ void ProfileStore::set_charge_limit(int value) {
     set(&Settings::charge_limit, value);
 }
 void ProfileStore::set_ac_auto_boot(bool value) { set(&Settings::ac_auto_boot, value); }
+void ProfileStore::set_button_link(bool value) { set(&Settings::button_link, value); }
 void ProfileStore::set_update_check(bool value) { set(&Settings::update_check, value); }
 void ProfileStore::set_gsync_key(bool value) { set(&Settings::gsync_key, value); }
 void ProfileStore::set_advanced_optimus(bool value) { set(&Settings::advanced_optimus, value); }

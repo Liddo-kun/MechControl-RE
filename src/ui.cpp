@@ -59,6 +59,7 @@ enum Id {
     exitId,
     readId,
     slotId = 120,
+    buttonLinkId = 130,
     defaultId = 140,
     pl1Id = 200,
     pl2Id,
@@ -96,8 +97,6 @@ enum Id {
     gpuChartId,
     fanApplyId,
     fanReadId,
-    debugCpuId,
-    debugGpuId,
     boostApplyId,
     fanSupportId,
     protectionId = 400,
@@ -676,8 +675,8 @@ private:
     // A color's R, G and B: edit boxes base+1001..base+1003 with up-down buddies base+1..base+3.
     void rgb(int page, int base) {
         for (int n = 1; n <= 3; ++n) {
-            auto box = control(pages_[page].window, L"EDIT", L"0", WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_RIGHT,
-                               base + n + 1000);
+            auto box = control(pages_[page].window, L"EDIT", L"0",
+                               WS_TABSTOP | WS_BORDER | ES_NUMBER | ES_RIGHT | ES_AUTOHSCROLL, base + n + 1000);
             SendMessageW(box, EM_SETLIMITTEXT, 3, 0);
             styleFrame(box);
             auto spin = control(pages_[page].window, UPDOWN_CLASSW, L"",
@@ -708,6 +707,9 @@ private:
         for (int i = 0; i < 5; ++i)
             control(window_, L"BUTTON", L"Profile " + std::to_wstring(i + 1), WS_TABSTOP | BS_OWNERDRAW, slotId + i);
         control(window_, L"BUTTON", L"&Save", WS_TABSTOP | BS_OWNERDRAW, saveId);
+        ShowWindow(control(window_, L"BUTTON", L"Link Perf Mode Button Color", WS_TABSTOP | BS_AUTOCHECKBOX,
+                           buttonLinkId),
+                   SW_HIDE);
         control(window_, L"BUTTON", L"&Defaults ▼", WS_TABSTOP | BS_OWNERDRAW, defaultsId);
         control(window_, L"BUTTON", L"&Read", WS_TABSTOP | BS_OWNERDRAW, readId);
         slider(0, pl1Id, L"PL1 (Sustained)", 0, 1, 0);
@@ -745,6 +747,10 @@ private:
         for (int slot : perf_key::slots)
             addTip(tooltip_, window_, reinterpret_cast<UINT_PTR>(get(slotId + slot - 1)),
                    L"The performance key loads the next saved profile of 3, 4 and 5.", TTF_IDISHWND);
+        addTip(tooltip_, window_, reinterpret_cast<UINT_PTR>(get(buttonLinkId)),
+               L"Profiles 3, 4 and 5 light the performance button in the color of the laptop maker's Office, Gaming and "
+               L"Turbo modes. Other profiles keep its normal color. Power and fans do not change.",
+               TTF_IDISHWND);
         tip(reinterpret_cast<UINT_PTR>(get(dlppcId)), dlppcTip_ = dlppcTip(nullptr), TTF_IDISHWND);
         tip(reinterpret_cast<UINT_PTR>(get(bypassId)),
             L"Turns off on sleep, display off, AC loss, a failsafe trip and exit. Not saved.", TTF_IDISHWND);
@@ -784,8 +790,6 @@ private:
         row(1, gpuChartId, L"GPU Fan Curve", chartClass, WS_BORDER);
         button(1, fanApplyId, L"Apply", true);
         button(1, fanReadId, L"Read from EC");
-        row(1, debugCpuId, L"CPU (Sent to EC)", chartClass, WS_BORDER);
-        row(1, debugGpuId, L"GPU (Sent to EC)", chartClass, WS_BORDER);
         support(2, thermalSupportId, L"Thermal failsafe");
         check(2, protectionId, L"GPU Thermal Failsafe");
         slider(2, thresholdId, L"GPU trigger temperature", 50, 95, 70);
@@ -854,7 +858,7 @@ private:
         showUpdate();
         progress_ = control(window_, PROGRESS_CLASSW, L"Device operation progress", PBS_MARQUEE, 0);
         ShowWindow(progress_, SW_HIDE);
-        for (int id : {cpuChartId, gpuChartId, debugCpuId, debugGpuId}) styleFrame(get(id));
+        for (int id : {cpuChartId, gpuChartId}) styleFrame(get(id));
         // Elevated, the window gets Explorer's broadcast of a light/dark switch only if it allows it.
         ChangeWindowMessageFilterEx(window_, WM_SETTINGCHANGE, MSGFLT_ALLOW, nullptr);
         applyTheme(systemDark());
@@ -924,7 +928,7 @@ private:
         title_ = title;
         header_ = header;
         heading_ = heading;
-        for (int id : {cpuChartId, gpuChartId, debugCpuId, debugGpuId}) SendMessageW(get(id), chartDpiMessage, dpi_, 0);
+        for (int id : {cpuChartId, gpuChartId}) SendMessageW(get(id), chartDpiMessage, dpi_, 0);
         // The About section's app icon and the marks on its link buttons, each from its nearest larger size.
         for (auto& icon : aboutIcons_)
             if (icon) DestroyIcon(std::exchange(icon, nullptr));
@@ -997,17 +1001,17 @@ private:
         }
         // A color's R, G and B labels and boxes on a row of the given height, from cx. Returns the right edge.
         int colors(int base, int cx, int row) {
-            int edit = line + ref(3);
+            int edit = line + ref(3), field = ref(80);
             for (int n = 1; n <= 3; ++n) {
                 cx += n == 1 ? ref(6) : ref(14);
                 cx = say(n == 1 ? L"R:" : n == 2 ? L"G:" : L"B:", cx, y + (row - line) / 2) + ref(8);
                 if (place) {
                     // The up-down control takes its width from the box it is buddied to.
-                    app.place(app.get(base + n + 1000), cx, y + (row - edit) / 2, ref(68), edit);
+                    app.place(app.get(base + n + 1000), cx, y + (row - edit) / 2, field, edit);
                     SendMessageW(app.get(base + n), UDM_SETBUDDY, reinterpret_cast<WPARAM>(app.get(base + n + 1000)),
                                  0);
                 }
-                cx += ref(68);
+                cx += field;
             }
             return cx;
         }
@@ -1161,8 +1165,6 @@ private:
                 }
         }
     }
-    // Fan Boost, Fan Switch Speed, Custom Fan Curve and, while Link Fans runs, the curves it writes, as in the
-    // reference FanTab.
     void layoutFans(Sections& s) {
         int box = ref(28), chart = ref(320);
         bool fans = state_.value("enabled", std::set<std::string>{}).contains("fanControl"),
@@ -1172,12 +1174,6 @@ private:
         RECT bar{};
         // The reference sizes check boxes to their bold text.
         auto check = [&](int id) { return s.extent(bold_, text(get(id))) + ref(38); };
-        // The CPU and GPU curves share the width, with a small gap between them.
-        auto charts = [&](int cpu, int gpu, int from, int to, bool shown) {
-            int half = (to - from) / 2;
-            s.put(get(cpu), from, s.y, (hasGpu ? half : to - from) - ref(4), chart, shown);
-            s.put(get(gpu), from + half + ref(4), s.y, to - from - half - ref(4), chart, shown && hasGpu);
-        };
         // Fan Boost is one row: its title and Apply, centred in a card that fits them.
         int top = s.y, middle = s.open(boostId), boost = s.x + ref(titleLeft) + s.checkWidth(boostId, title_) + ref(16);
         s.put(get(boostApplyId), boost, middle - s.button / 2, ref(110), s.button);
@@ -1204,7 +1200,9 @@ private:
         s.put(get(linkId), s.left + curve + ref(24), s.y + ref(4), link, box, linkable);
         if (linked) bar = {s.left + curve + link + ref(48), s.y + ref(2), s.end, s.y + ref(31)};
         if (independent) s.y += ref(39);
-        charts(cpuChartId, gpuChartId, s.left, s.end, supported);
+        int width = s.end - s.left, half = width / 2;
+        s.put(get(cpuChartId), s.left, s.y, (hasGpu ? half : width) - ref(4), chart, supported);
+        s.put(get(gpuChartId), s.left + half + ref(4), s.y, width - half - ref(4), chart, supported && hasGpu);
         explain(fanSupportId, fans ? L"" : disabledReason(L"Fan controls", "fanControl"));
         if (supported)
             s.y += chart + ref(6);
@@ -1233,14 +1231,6 @@ private:
         }
         s.y += footer + ref(3);
         s.close();
-        if (linked) {
-            s.open(L"Fan Curves Written to EC (Live)");
-            s.y += ref(3);
-            charts(debugCpuId, debugGpuId, s.left - ref(3), s.end + ref(3), true);
-            s.y += chart + ref(3);
-            s.close();
-        } else
-            charts(debugCpuId, debugGpuId, 0, 0, false);
         if (s.place) linkedBar_ = bar;
     }
     // GPU Thermal Failsafe and its Status, as in the reference FailsafeTab.
@@ -1916,14 +1906,24 @@ private:
         auto previous = SelectObject(dc, font_);
         SIZE size{};
         GetTextExtentPoint32W(dc, L"Defaults ▼", 10, &size);
+        SIZE link{};
+        auto linkText = text(get(buttonLinkId));
+        GetTextExtentPoint32W(dc, linkText.c_str(), int(linkText.size()), &link);
         SelectObject(dc, previous);
         ReleaseDC(window_, dc);
         int defaults = size.cx + ref(26), bar = layoutBar(r.right, r.bottom);
-        for (int i = 0; i < 5; ++i) place(get(slotId + i), ref(7) + i * ref(126), ref(5), ref(120), ref(32));
-        place(get(saveId), ref(637), ref(5), ref(80), ref(32));
-        place(get(readId), r.right - defaults - ref(93), ref(5), ref(80), ref(32));
-        place(get(defaultsId), r.right - defaults - ref(7), ref(5), defaults, ref(32));
-        place(tabs_, 0, ref(40), r.right, bar - ref(40));
+        // Where the performance button's color can follow the profile, its box has a row above the profile buttons:
+        // over profiles 1 and 2, which are widened to hold it, beside the colors over 3, 4 and 5.
+        bool linkable = buttonLink_.is_object();
+        int top = linkable ? ref(31) : ref(5), box = link.cx + ref(40);
+        int slot = linkable ? std::max(ref(120), box / 2) : ref(120), step = slot + ref(6);
+        ShowWindow(get(buttonLinkId), linkable ? SW_SHOWNA : SW_HIDE);
+        place(get(buttonLinkId), ref(9), ref(3), box, ref(24));
+        for (int i = 0; i < 5; ++i) place(get(slotId + i), ref(7) + i * step, top, slot, ref(32));
+        place(get(saveId), ref(7) + 5 * step, top, ref(80), ref(32));
+        place(get(readId), r.right - defaults - ref(93), top, ref(80), ref(32));
+        place(get(defaultsId), r.right - defaults - ref(7), top, defaults, ref(32));
+        place(tabs_, 0, top + ref(35), r.right, bar - top - ref(35));
         RECT page{};
         GetClientRect(tabs_, &page);
         TabCtrl_AdjustRect(tabs_, FALSE, &page);
@@ -2002,6 +2002,19 @@ private:
             SetTextColor(dc, t.color);
             RECT r = t.rect;
             DrawTextW(dc, t.text.c_str(), -1, &r, DT_WORDBREAK | DT_NOPREFIX);
+        }
+    }
+    // While linked, the color of the performance button over each profile that sets one, where known for this board.
+    void paintButtonColors(HDC dc) {
+        if (!buttonLink_.is_object() || !buttonLink_["enabled"].get<bool>()) return;
+        for (int i = 0; auto& color : buttonLink_["colors"]) {
+            RECT r{};
+            GetWindowRect(get(slotId + 2 + i++), &r);
+            MapWindowPoints(nullptr, window_, reinterpret_cast<POINT*>(&r), 2);
+            r = {r.left, ref(11), r.right, ref(19)}; // Level with the box's text.
+            int v = hex(color.get<std::string>());
+            auto c = RGB(v >> 16, v >> 8 & 255, v & 255);
+            roundRect(dc, r, ref(4), c, c);
         }
     }
     bool flat(int id) const {
@@ -2532,6 +2545,7 @@ private:
         case coolerFlagId:
         case autoBootId:
         case keepAwakeId:
+        case buttonLinkId:
         case updateCheckId: {
             bool on = checked(id);
             updating_ = true;
@@ -2543,6 +2557,8 @@ private:
                 request(AcAutoBootApply{on});
             else if (id == keepAwakeId)
                 request(GpuKeepAwakeApply{on});
+            else if (id == buttonLinkId)
+                request(ButtonLinkApply{on});
             else if (id == updateCheckId)
                 request(UpdateCheckApply{on});
             else if (
@@ -2824,8 +2840,8 @@ private:
         } else
             InvalidateRect(pages_[1].window, &linkedBar_, FALSE);
     }
-    void chart(int id, const Json& value, bool readOnly, bool linear, int dutyBase) {
-        ChartOptions options{readOnly, linear, dutyBase};
+    void chart(int id, const Json& value, bool linear, int dutyBase) {
+        ChartOptions options{linear, dutyBase};
         auto bound = boundCharts_.find(id);
         if (bound != boundCharts_.end() && bound->second.first == value && bound->second.second == options) return;
         boundCharts_[id] = {value, options};
@@ -2896,15 +2912,11 @@ private:
             for (int id : {curveId, fanApplyId, fanReadId}) enable(id, fans && !linked);
             for (int id : {boostId, boostApplyId, switchId, switchApplyId}) enable(id, fans);
             if (!edited_.contains(cpuChartId))
-                chart(cpuChartId, supported ? nullable(f.cpu_curve) : Json(nullptr), false, linked,
+                chart(cpuChartId, supported ? nullable(f.cpu_curve) : Json(nullptr), linked,
                       state_.value("dutyBaseCpu", 0));
             if (!edited_.contains(gpuChartId))
-                chart(gpuChartId, supported && hasGpu ? nullable(f.gpu_curve) : Json(nullptr), false, linked,
+                chart(gpuChartId, supported && hasGpu ? nullable(f.gpu_curve) : Json(nullptr), linked,
                       state_.value("dutyBaseGpu", 0));
-            if (linked)
-                for (auto [id, key, base] : {std::tuple(debugCpuId, "writtenCpu", "dutyBaseCpu"),
-                                             std::tuple(debugGpuId, "writtenGpu", "dutyBaseGpu")})
-                    chart(id, state_.value(key, Json(nullptr)), true, true, state_.value(base, 0));
             if (state_.contains("boost")) checked(boostId, state_["boost"]);
             if (state_.contains("switchEnabled")) checked(switchId, state_["switchEnabled"]);
             if (state_.contains("switchMs"))
@@ -2983,6 +2995,12 @@ private:
         if (j.value("vfCurve", false) && !vfOffered_) {
             vfOffered_ = true;
             addTab(vfPage, L"V/F Curve");
+        }
+        if (auto link = j.find("buttonLink"); link != j.end() && *link != buttonLink_) {
+            buttonLink_ = *link;
+            checked(buttonLinkId, buttonLink_["enabled"].get<bool>());
+            layout();
+            InvalidateRect(window_, nullptr, TRUE);
         }
         // The Display tab once it has a box: local dimming, which an OLED panel does not get, or an NVIDIA unlock.
         if (j.contains("localDimmingOffered")) dimmingOffered_ = j["localDimmingOffered"].get<bool>();
@@ -3566,8 +3584,7 @@ private:
         }
         if (shownPage() == aboutPage) refreshInfo();
         if (shownPage() == 1)
-            for (auto [id, temp] : {std::pair(cpuChartId, s.cpu_temp), std::pair(debugCpuId, s.cpu_temp),
-                                    std::pair(gpuChartId, s.gpu_temp), std::pair(debugGpuId, s.gpu_temp)})
+            for (auto [id, temp] : {std::pair(cpuChartId, s.cpu_temp), std::pair(gpuChartId, s.gpu_temp)})
                 if (IsWindowVisible(get(id))) SendMessageW(get(id), chartTemperatureMessage, temp ? *temp + 1 : 0, 0);
     }
     void results() {
@@ -3584,8 +3601,12 @@ private:
                 perfKey();
                 continue;
             }
+            if (result.kind == ResultKind::keyboardBrightness) {
+                worker_->request(KeyboardBrightness{});
+                continue;
+            }
             if (result.kind == ResultKind::perfKeyFailed) {
-                log_.write("Performance key unavailable: " + utf8(result.text));
+                log_.write("Performance and keyboard brightness keys unavailable: " + utf8(result.text));
                 continue;
             }
             if (result.kind == ResultKind::warning) {
@@ -3912,6 +3933,7 @@ private:
             PAINTSTRUCT ps{};
             auto dc = BeginPaint(window_, &ps);
             paintBar(dc);
+            paintButtonColors(dc);
             EndPaint(window_, &ps);
             return 0;
         }
@@ -4115,6 +4137,7 @@ private:
     std::unique_ptr<VfTab> vf_;
     bool vfOffered_ = false, vfNoticed_ = false, vfWarned_ = false, statusNotice_ = false;
     bool dimmingOffered_ = false, displayOffered_ = false;
+    Json buttonLink_; // Whether the performance button's color follows the profile; null where it cannot.
 };
 #ifdef MECHCONTROL_PAGE_CHECK
 #include "../tests/ui_pages_checks.h"

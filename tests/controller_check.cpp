@@ -2066,6 +2066,61 @@ void ec_bypass(const std::filesystem::path& root) {
               "the cooler flag is refused without EC liquid cooler support");
     }
 }
+void button_color(const std::filesystem::path& root) {
+    using button_light::Mode;
+    using Shown = std::vector<Mode>;
+    auto path = root / "button-color";
+    Rig r(path, false);
+    auto& c = *r.controller;
+    Shown shown;
+    bool busy = false;
+    c.button_show([&](Mode m) {
+        shown.push_back(m);
+        return !busy;
+    });
+    c.start();
+    for (int slot : {1, 3, 5}) write_json(path / ("userprofile_" + std::to_string(slot) + ".json"), profile(), true);
+    auto load = [&](int slot) {
+        shown.clear();
+        c.execute(SlotLoad{slot});
+        c.tick();
+        c.tick();
+        return shown;
+    };
+    check(load(3).empty(), "the button light is left alone while it is not linked");
+    c.execute(ButtonLinkApply{true});
+    c.tick();
+    check(shown == Shown{Mode::office} && read_json(path / "settings.json")["linkButtonColor"] == true,
+          "linking shows the loaded profile's color and is saved");
+    check(load(5) == Shown{Mode::turbo} && load(1) == Shown{Mode::custom} && load(1).empty(),
+          "each profile shows its color once, and profile 1 Custom's");
+    load(3);
+    shown.clear();
+    c.execute(Resume{});
+    c.tick();
+    check(shown.empty(), "the color waits for the resume settle");
+    c.tick(GetTickCount64() + 3100);
+    c.tick();
+    check(shown == Shown{Mode::office}, "and is shown again after it");
+    auto& b = r.state->bytes;
+    b[0x46A] = b[0x783];
+    b[0x46B] = b[0x784];
+    c.execute(SlotLoad{5});
+    c.tick();
+    b[0x46A] = 210;
+    r.state->writes.clear();
+    c.tick();
+    check(std::ranges::any_of(r.state->writes, [](auto& w) { return w.first == 0x783; }),
+          "CPU limits the EC took from the shown mode are written again");
+    busy = true;
+    shown.clear();
+    c.execute(SlotLoad{3});
+    for (int i = 0; i < 8; ++i) c.tick();
+    check(shown.size() == 5, "a color the EC never shows is tried five times, then left");
+    b[0x72B] = 5;
+    c.execute(PowerTransition{PowerTransition::shutdown});
+    check(b[0x72B] == 1, "exit releases the button light hold");
+}
 void monitor(const std::filesystem::path& root) {
     Rig r(root / "monitor");
     auto& c = *r.controller;
@@ -2795,6 +2850,7 @@ int main(int argc, char** argv) {
         charge_limit(root);
         auto_boot(root);
         advanced_optimus(root);
+        button_color(root);
         monitor(root);
         x6fr(root);
         waits(root);
