@@ -607,29 +607,44 @@ Bytes read_panel_edid() {
     }
     return best;
 }
+// An adapter's PnP device instance; empty when unread.
+static std::wstring adapter_instance(LUID adapter) {
+    DISPLAYCONFIG_ADAPTER_NAME name{};
+    name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
+    name.header.size = sizeof name;
+    name.header.adapterId = adapter;
+    wchar_t instance[MAX_DEVICE_ID_LEN]{};
+    ULONG size = sizeof instance;
+    DEVPROPTYPE type = 0;
+    if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
+        CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
+                                          reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
+        return {};
+    return instance;
+}
+std::optional<bool> nvidia_drives_display() {
+    std::optional<bool> result;
+    for (auto& p : display_paths(QDC_ONLY_ACTIVE_PATHS)) {
+        PanelAdapter a{p.targetInfo.adapterId, adapter_instance(p.targetInfo.adapterId), {}};
+        if (a.instance.empty()) return {};
+        if (a.nvidia()) return true;
+        result = false;
+    }
+    return result;
+}
 // The NVIDIA driver reports the panel as external DisplayPort when it drives it after a live switch, so the active
 // display is matched by the internal panel's EDID IDs, not by its connection type.
 std::optional<PanelAdapter> panel_adapter() {
     auto ids = internal_panel();
     for (auto& p : display_paths(QDC_ONLY_ACTIVE_PATHS)) {
         if (!internal(p.targetInfo.outputTechnology) && (!ids || edid_ids(p) != ids)) continue;
-        DISPLAYCONFIG_ADAPTER_NAME name{};
-        name.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME;
-        name.header.size = sizeof name;
-        name.header.adapterId = p.targetInfo.adapterId;
+        auto instance = adapter_instance(p.targetInfo.adapterId);
         DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
         source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
         source.header.size = sizeof source;
         source.header.adapterId = p.sourceInfo.adapterId;
         source.header.id = p.sourceInfo.id;
-        wchar_t instance[MAX_DEVICE_ID_LEN]{};
-        ULONG size = sizeof instance;
-        DEVPROPTYPE type = 0;
-        if (DisplayConfigGetDeviceInfo(&name.header) != ERROR_SUCCESS ||
-            DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS ||
-            CM_Get_Device_Interface_PropertyW(name.adapterDevicePath, &DEVPKEY_Device_InstanceId, &type,
-                                              reinterpret_cast<BYTE*>(instance), &size, 0) != CR_SUCCESS)
-            return {};
+        if (instance.empty() || DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS) return {};
         return PanelAdapter{p.targetInfo.adapterId, instance, source.viewGdiDeviceName};
     }
     return {};

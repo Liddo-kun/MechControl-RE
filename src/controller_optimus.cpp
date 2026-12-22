@@ -204,7 +204,7 @@ bool Controller::entry_store(std::string& log) {
 // that matters. False when the image cannot be read. Like the temperature target it needs only NVAPI, so the same flag
 // says whether an NVIDIA GPU is there to ask.
 bool Controller::entry_loaded() {
-    if (!nvidia_ && !api_ && !temp_target_available_) return false;
+    if (dgpu_absent_ || (!nvidia_ && !api_ && !temp_target_available_)) return false;
     try {
         bool loaded = false;
         nvidia_work([&] {

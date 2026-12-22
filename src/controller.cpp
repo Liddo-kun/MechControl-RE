@@ -97,23 +97,11 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
              diagnostic),
       diagnostic_(std::move(diagnostic)), wait_(std::move(wait)), run_blocking_(std::move(run_blocking)),
       cooler_delivery_(std::move(cooler_delivery)), lighting_send_(std::move(lighting_send)),
-      peripheral_hardware_(peripheral_hardware) {
+      nvidia_hardware_(nvidia_hardware), peripheral_hardware_(peripheral_hardware) {
     if (!wait_) wait_ = [](unsigned ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
     if (!run_blocking_) run_blocking_ = [](std::function<void()> work) { work(); };
-    // The NVIDIA controls are offered only where they can work, which the adapter's PCI device ID shows without
-    // waking the driver. Elsewhere the UI hides them.
-    auto device = nvidia_hardware ? nv::Store::device() : std::nullopt;
-    if (nvidia_hardware && features_.gpu_power()) {
-        nvidia_available_ = dlppc_available_ = device && nv::supported_generation(*device);
-        temp_target_available_ = vf_available_ = device.has_value(); // Any generation; the driver decides.
-        hidden_temps_ = device && nv::rtx50(*device);
-        char id[8]{};
-        if (device) sprintf_s(id, "%04X", *device);
-        if (!nvidia_available_)
-            diagnostic_(device ? std::string("NVIDIA controls not offered: GPU 10DE:") + id + " is older than RTX 40"
-                               : std::string("NVIDIA controls not offered: no NVIDIA GPU found"));
-    }
-    if (device) optimus_platform_ = optimus::windows_platform(); // Both features need an NVIDIA GPU.
+    detect_nvidia();
+    if (nvidia_seen_) optimus_platform_ = optimus::windows_platform(); // Both features need an NVIDIA GPU.
     nvidia_ = std::move(driver);
     if (nvidia_) {
         nvidia_available_ = dlppc_available_ = temp_target_available_ = vf_available_ = hidden_temps_ = true;
@@ -203,6 +191,22 @@ Controller::Controller(EcSession& session, std::filesystem::path directory,
             bypass_unavailable_ = ex.what();
         }
     if (!bypass_supported_) diagnostic_("EC power-limit bypass unavailable: " + bypass_unavailable_);
+}
+void Controller::detect_nvidia() {
+    // The NVIDIA controls are offered only where they can work, which the adapter's PCI device ID shows without
+    // waking the driver. Elsewhere the UI hides them.
+    auto device = nvidia_hardware_ ? nv::Store::device() : std::nullopt;
+    nvidia_seen_ = device.has_value();
+    if (nvidia_hardware_ && features_.gpu_power()) {
+        nvidia_available_ = dlppc_available_ = device && nv::supported_generation(*device);
+        temp_target_available_ = vf_available_ = device.has_value(); // Any generation; the driver decides.
+        hidden_temps_ = device && nv::rtx50(*device);
+        char id[8]{};
+        if (device) sprintf_s(id, "%04X", *device);
+        if (!nvidia_available_)
+            diagnostic_(device ? std::string("NVIDIA controls not offered: GPU 10DE:") + id + " is older than RTX 40"
+                               : std::string("NVIDIA controls not offered: no NVIDIA GPU found"));
+    }
 }
 Controller::~Controller() { session_.guard->recover = {}; } // Leave linked crash-safe tails and all EC state unchanged.
 bool Controller::curves_supported() const {
@@ -520,6 +524,28 @@ void Controller::watch_custom() {
     last_duty_ = -1;
     reapply_ = true;
 }
+// The saved unlock and DLPPC choice, at startup and when the GPU is reconnected.
+void Controller::connect_saved_nvidia() {
+    if (dgpu_absent_ || !nvidia_available_ || (!nv::Store::saved() && !store_.settings().disable_dlppc)) return;
+    try {
+        open_nvidia();
+    } catch (const std::exception& ex) {
+        diagnostic_(std::string("Saved NVIDIA state not applied: ") + ex.what());
+    }
+    if (nvidia_ && gpu_extend()) {
+        const auto& l = limits_.tgp;
+        diagnostic_(std::string("GPU TGP unlock: ") + (gpu_unlocked_ ? "ON" : "OFF") + " (normal TGP " +
+                    std::to_string(l.min) + "-" + std::to_string(l.max) + " W, unlocked " +
+                    std::to_string(gpu_unlock_min()) + "-" + std::to_string(gpu_unlock_max()) + " W)");
+    }
+    if (store_.settings().disable_dlppc) try {
+            open_dlppc();
+            nvidia_work([&] { write_dlppc(false); });
+            dlppc_disabled_ = true;
+        } catch (const std::exception& ex) {
+            diagnostic_(std::string("Saved DLPPC setting not applied: ") + ex.what());
+        }
+}
 std::vector<std::string> Controller::start() {
     std::vector<std::string> init_errors;
     // As in the source, a missing acknowledgement is only a warning here; the watchdog retries it.
@@ -630,33 +656,18 @@ std::vector<std::string> Controller::start() {
         } catch (const std::exception& ex) {
             diagnostic_(std::string("[Button light] Not offered: ") + ex.what());
         }
+    dgpu_start();
     optimus_start(); // A GPU restart it makes comes before anything connects to the driver.
-    if (nvidia_available_ && (nv::Store::saved() || store_.settings().disable_dlppc)) {
-        try {
-            open_nvidia();
-        } catch (const std::exception& ex) {
-            diagnostic_(std::string("Saved NVIDIA state not applied: ") + ex.what());
-        }
-        if (nvidia_ && gpu_extend()) {
-            const auto& l = limits_.tgp;
-            diagnostic_(std::string("GPU TGP unlock: ") + (gpu_unlocked_ ? "ON" : "OFF") + " (normal TGP " +
-                        std::to_string(l.min) + "-" + std::to_string(l.max) + " W, unlocked " +
-                        std::to_string(gpu_unlock_min()) + "-" + std::to_string(gpu_unlock_max()) + " W)");
-        }
-        if (store_.settings().disable_dlppc) try {
-                open_dlppc();
-                nvidia_work([&] { write_dlppc(false); });
-                dlppc_disabled_ = true;
-            } catch (const std::exception& ex) {
-                diagnostic_(std::string("Saved DLPPC setting not applied: ") + ex.what());
-            }
-    }
+    connect_saved_nvidia();
     int slot = store_.settings().last_slot;
     std::optional<UserProfile> startup;
     nv::ProfilePlan gpu_plan_value;
     if (slot) try {
             startup = store_.load(slot);
-            if (startup) gpu_plan_value = plan(*startup, true);
+            if (startup) {
+                reconnect_for(*startup);
+                gpu_plan_value = plan(*startup, true);
+            }
         } catch (const std::exception& ex) {
             startup.reset();
             diagnostic_(std::string("Startup profile preflight refused: ") + ex.what());
@@ -755,14 +766,22 @@ void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan
                 if (!thermal_->verified(Gpu) || !matches(Gpu)) emergency(Gpu);
             } else
                 apply_gpu(g);
-            // Driver-only and independent of the rest of the slot, so a failure is logged like a peripheral's.
+            // Driver-only and independent of the rest of the slot, so a failure is logged like a peripheral's. While
+            // the GPU is disconnected they are only remembered, for Save; the slot is applied again when it is back.
             if (g.temp_target) try {
-                    apply_temp_target(*g.temp_target);
+                    if (!dgpu_absent_)
+                        apply_temp_target(*g.temp_target);
+                    else if (temp_target_)
+                        temp_target_->current = *g.temp_target;
                 } catch (const std::exception& e) {
                     diagnostic_(std::string("Slot GPU temperature target not applied: ") + e.what());
                 }
             if (!g.vf_curve.is_null()) try {
-                    apply_vf(nv::vf::curve_from_json(g.vf_curve.at("curve")), "Slot V/F curve applied");
+                    auto curve = nv::vf::curve_from_json(g.vf_curve.at("curve"));
+                    if (dgpu_absent_)
+                        vf_curve_ = curve;
+                    else
+                        apply_vf(curve, "Slot V/F curve applied");
                     vf_tune_ = g.vf_curve.value("tune", Json());
                 } catch (const std::exception& e) {
                     diagnostic_(std::string("Slot V/F curve not applied: ") + e.what());
@@ -797,13 +816,19 @@ void Controller::apply_profile(const UserProfile& profile, const nv::ProfilePlan
 void Controller::load_slot(int slot, bool deliberate, bool preserve) {
     auto profile = store_.load(slot);
     if (!profile) throw std::runtime_error("Slot is empty");
-    auto gpu_value = plan(*profile, !deliberate); // Complete enabled plans before release, curves, or unrelated writes.
+    // The restart question was answered without a driver to ask, so a GPU just reconnected is not restarted.
+    bool reconnected = !preserve && reconnect_for(*profile);
+    // Complete enabled plans before release, curves, or unrelated writes.
+    auto gpu_value = plan(*profile, !deliberate || reconnected);
     apply_slot(*profile, gpu_value, slot, deliberate, preserve);
 }
 void Controller::apply_slot(const UserProfile& profile, const nv::ProfilePlan& gpu_value, int slot, bool deliberate,
                             bool preserve) {
     if (deliberate) thermal_->release(); // A failed durable release cannot authorize any normal write.
-    if (!preserve) thermal_->configure(*profile.protection);
+    if (!preserve) {
+        thermal_->configure(*profile.protection);
+        if (dgpu_waiting()) request_dgpu(false); // The previous choice no longer counts, even if this load fails.
+    }
     active_slot_ = 0;
     saved_profile_.reset();
     thermal_->check_before_apply();
@@ -814,6 +839,7 @@ void Controller::apply_slot(const UserProfile& profile, const nv::ProfilePlan& g
         thermal_->enforce();
         throw;
     }
+    if (!preserve) request_dgpu(profile.disconnect_dgpu); // Last: the steps above wake the GPU.
     application_completed_ = true;
     active_slot_ = slot;
     saved_profile_ = profile;
@@ -1253,6 +1279,8 @@ UserProfile Controller::capture(int slot) {
         profile.lighting = previous->lighting;
         profile.cooler = previous->cooler;
         if (profile.gpu && !vf_curve_ && !vf_found_ && previous->gpu) profile.gpu->vf_curve = previous->gpu->vf_curve;
+        if (profile.gpu && dgpu_absent_) keep_driver_settings(*profile.gpu, previous->gpu);
+        profile.disconnect_dgpu = previous->disconnect_dgpu;
     } else {
         auto lighting = store_.load_lighting();
         if (!lighting.logo || !lighting.keyboard || !lighting.light_bar)
@@ -1261,6 +1289,7 @@ UserProfile Controller::capture(int slot) {
         if (lighting.keyboard) profile.lighting->keyboard = *lighting.keyboard;
         if (lighting.light_bar) profile.lighting->light_bar = *lighting.light_bar;
         profile.lighting->idle_seconds = lighting.idle_seconds;
+        if (profile.gpu && dgpu_absent_) keep_driver_settings(*profile.gpu, {});
     }
     if (lighting_ && (peripheral_hardware_ || lighting_send_)) {
         if (!profile.lighting) profile.lighting = LightingSettings{};
@@ -1270,6 +1299,7 @@ UserProfile Controller::capture(int slot) {
         if (!profile.lighting) profile.lighting = LightingSettings{};
         profile.lighting->local_dimming = *dimming_;
     }
+    if (dgpu_switch_) profile.disconnect_dgpu = dgpu_disconnect_;
     if (cooler_) profile.cooler = cooler_->intent(); // Requested settings, never GATT readback.
     if (thermal_->tripped())
         throw std::runtime_error("Thermal protection tripped during capture; normal slot was not overwritten");
@@ -1436,6 +1466,7 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         thermal_->enforce(true);
     }
     if (button_show_) refresh_button();
+    tick_dgpu(now);
     poll_battery(now);
     charge_limit(now);
     if (linked_ && !custom_off_) {
@@ -1589,6 +1620,7 @@ ControlResult Controller::run(const Resume&) {
     gpu_check_at_ = GetTickCount64() + 8000;
     optimus_at_ = GetTickCount64() + 6000;
     forget_button(); // Waking shows Custom's color.
+    if (dgpu_switch_) dgpu_at_ = GetTickCount64() + 10000; // Hibernation can bring the GPU back.
     if (lighting_) lighting_->resume(GetTickCount64());
     return {};
 }

@@ -12,7 +12,7 @@ using namespace config;
 using namespace wmi;
 namespace {
 int rounded(double value) { return static_cast<int>(std::nearbyint(value)); } // Midpoints go to the even number.
-uint8_t dimming_call(IWbemServices* service, uint64_t data) {
+uint8_t request(IWbemServices* service, uint64_t data) {
     auto put = [&](IWbemClassObject* input) {
         VARIANT v;
         VariantInit(&v);
@@ -482,15 +482,18 @@ bool local_dimming_available() {
         return false;
     }
 }
-void set_local_dimming(bool enabled) {
+uint8_t bios_request(uint64_t data) {
     try {
         Com com;
         auto service = connect();
-        if (dimming_call(service.Get(), 0x0000050000000000ULL + (enabled ? 0xE : 0xD)) != (enabled ? 0xE : 0xD))
-            throw std::runtime_error("Local dimming GPIO WMI result mismatch");
+        return request(service.Get(), data);
     } catch (const winrt::hresult_error& e) {
         throw std::runtime_error(winrt::to_string(e.message()));
     }
+}
+void set_local_dimming(bool enabled) {
+    if (bios_request(0x0000050000000000ULL + (enabled ? 0xE : 0xD)) != (enabled ? 0xE : 0xD))
+        throw std::runtime_error("Local dimming GPIO WMI result mismatch");
 }
 namespace {
 constexpr auto oemVariableGuid = L"{9f33f85c-13ca-4fd1-9c4a-96217722c593}";

@@ -25,10 +25,13 @@ Json Controller::presentation(bool read, bool gpu_live, int page) {
               {"peak", nullable(thermal_->peak_temperature())},
               {"dlppcDisabled", dlppc_disabled_},
               {"gpuKeepAwake", store_.settings().gpu_keep_awake},
+              {"dgpuDisconnect", dgpu_disconnect_},
+              {"dgpuStatus", dgpu_status_},
               {"updateCheck", store_.settings().update_check},
               {"vfIntro", store_.settings().vf_intro}};
     if (button_show_)
         j["buttonLink"] = {{"enabled", store_.settings().button_link}, {"colors", session_.button_colors}};
+    if (dgpu_switch_ && vf_available_) j["vfCurve"] = true; // The GPU can come back after the page's first read.
     if (vf_available_) j["vfSaved"] = vf_saved(); // for the V/F Curve tab's status
     if (read) j["readPage"] = page;
     if (read && page < 0) {

@@ -219,6 +219,15 @@ the GPU it also watches Kernel-Power event 566 (going to sleep) and stops on it,
 sends no suspend broadcast. The fault is waking a GPU that has just powered down, so it uses Direct3D
 only, the path reported safe, and the NVIDIA reads elsewhere skip a GPU outside D0. Direct3D and the
 event log API are delay-loaded.
+`dgpu.*` and `controller_dgpu.cpp` are Fully disconnect dGPU on the Power tab (the OEM app's iGPU Power Saving
+Mode), the BIOS's own eject of the NVIDIA GPU, offered on machines with an NVIDIA GPU whose BIOS reports support
+(verified live only on X6AR55xY). A slot keeps the choice as `disconnectDgpu`; false reconnects. The
+BIOS ejects only a sleeping GPU, so the one-second tick waits for D3 without a time limit, and refuses while
+the GPU drives a display. The live NVIDIA readings go on: the GPU sleeps between them (measured with Advanced
+Optimus on). While the GPU is gone its driver connections are parked and slots write only the EC limits; a manual
+reconnect applies the active slot again. A slot that reconnects does so before its GPU plan. With Advanced Optimus
+on, NVIDIA's display service is stopped for the reconnect, as for a GPU restart. The BIOS connects the GPU at every
+Windows start.
 `optimus.*` and `controller_optimus.cpp` are two independent opt-in settings on the Display tab for boards whose BIOS
 lacks them (re/notes/advanced_optimus.md), checked at startup only where an NVIDIA GPU is present.
 The profile's `advancedOptimus` only records known panel firmware words.

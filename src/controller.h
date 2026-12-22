@@ -7,10 +7,14 @@
 #include "ble.h"
 #include "optimus.h"
 #include "button_light.h"
+#include "dgpu.h"
 #include <algorithm>
 #include <variant>
 
 namespace mech {
+struct DgpuDisconnect {
+    bool enabled;
+};
 struct CpuApply {
     config::CpuSettings settings;
 };
@@ -192,7 +196,7 @@ using ControlCommand =
                  CoolerRequest, BatteryPage, UiRead, UiPage, UiPreflight, FanMaster, FanEdit, FanRead, PowerTransition,
                  EcBypassApply, CoolerFlag, ChargeLimitApply, AcAutoBootApply, GpuKeepAwakeApply, UpdateCheckApply,
                  VoltageOffsetApply, VfRead, VfApply, VfForget, VfIntro, GsyncKeyApply, AdvancedOptimusApply,
-                 PanelOnNvidia, KeyboardBrightness, ButtonLinkApply>;
+                 PanelOnNvidia, KeyboardBrightness, ButtonLinkApply, DgpuDisconnect>;
 // How the worker treats each command. Every command needs an entry: command_traits() fails to compile without one.
 struct CommandTraits {
     bool notification = false; // Lifecycle event, run even during the wait for a blocking device operation.
@@ -225,6 +229,7 @@ inline CommandTraits traits(const BatteryApply&) { return {.stale = tab::battery
 inline CommandTraits traits(const ChargeLimitApply&) { return {.stale = tab::battery}; }
 inline CommandTraits traits(const AcAutoBootApply&) { return {.stale = tab::battery}; }
 inline CommandTraits traits(const GpuKeepAwakeApply&) { return {.present = true}; }
+inline CommandTraits traits(const DgpuDisconnect&) { return {.present = true}; }
 inline CommandTraits traits(const UpdateCheckApply&) { return {.present = true}; }
 inline CommandTraits traits(const VoltageOffsetApply&) { return {.present = true}; }
 inline CommandTraits traits(const GsyncKeyApply&) { return {.stale = tab::display}; }
@@ -334,6 +339,7 @@ public:
     void optimus_platform(std::unique_ptr<optimus::Platform> platform) { optimus_platform_ = std::move(platform); }
     // The checks replace button_light::show, which offers the feature, before start().
     void button_show(std::function<bool(button_light::Mode)> show) { button_show_ = std::move(show); }
+    void dgpu_switch(std::unique_ptr<dgpu::Switch> gpu) { dgpu_switch_ = std::move(gpu); }
 
 private:
     uint8_t read(const char*);
@@ -359,6 +365,20 @@ private:
     void settle();
     void log_cpu(const std::vector<EcWrite>&);
     void dimming(bool);
+    void detect_nvidia();
+    void connect_saved_nvidia();
+    // Fully disconnect dGPU (controller_dgpu.cpp).
+    void dgpu_start();
+    std::string dgpu_state() const;
+    bool dgpu_waiting() const { return dgpu_disconnect_ && dgpu_switch_ && dgpu_at_ && !dgpu_absent_; }
+    void note_dgpu(const std::string&);
+    void request_dgpu(bool disconnect);
+    void tick_dgpu(ULONGLONG now);
+    void nvidia_gone();
+    void reconnect_nvidia();
+    void nvidia_returned();
+    bool reconnect_for(const config::UserProfile&);
+    void keep_driver_settings(config::GpuSettings&, const std::optional<config::GpuSettings>& previous) const;
     void explicit_apply(const std::function<void()>&);
     nv::ProfilePlan plan(const config::UserProfile&, bool automatic);
     void load_slot(int, bool, bool preserve_protection = false);
@@ -388,7 +408,7 @@ private:
         run(const AcAutoBootApply&), run(const GpuKeepAwakeApply&), run(const UpdateCheckApply&),
         run(const VoltageOffsetApply&), run(const VfRead&), run(const VfApply&), run(const VfForget&),
         run(const VfIntro&), run(const GsyncKeyApply&), run(const AdvancedOptimusApply&), run(const PanelOnNvidia&),
-        run(const KeyboardBrightness&), run(const ButtonLinkApply&);
+        run(const KeyboardBrightness&), run(const ButtonLinkApply&), run(const DgpuDisconnect&);
     cli::Reply cli(const std::vector<std::string>&);
     config::Json status();
     config::Json cpu_status(), gpu_status(bool presentation = false), fans_status(), gpu_telemetry(), gpu_budget(),
@@ -444,6 +464,14 @@ private:
     bool vf_overclock();
     int vf_saved() const;
     std::unique_ptr<nv::Power> nvidia_;
+    std::unique_ptr<dgpu::Switch> dgpu_switch_;
+    bool dgpu_disconnect_ = false; // As last chosen.
+    bool dgpu_absent_ = false;     // The GPU is disconnected and its connections are parked.
+    ULONGLONG dgpu_at_ = 0;        // When tick_dgpu looks next; 0 when nothing is left to do.
+    std::string dgpu_status_;
+    std::unique_ptr<nv::Power> parked_nvidia_;
+    std::unique_ptr<nv::Api> parked_api_;
+    bool nvidia_hardware_ = true, nvidia_seen_ = false;
     // DLPPC and the temperature target need only NVAPI; used while nvidia_ is unavailable (an older GPU or
     // unsupported BIOS limits).
     std::unique_ptr<nv::Api> api_;

@@ -776,6 +776,116 @@ void gpu_temp_target(const std::filesystem::path& root) {
     c.execute(DefaultsApply{""});
     check(driver->target.current == 87, "firmware defaults restore the driver's default temperature target");
 }
+// Fully disconnect dGPU: the BIOS ejects only a sleeping GPU, and a slot keeps the choice.
+struct DgpuFixture : dgpu::Switch {
+    GpuFixture& driver; // Its sleeping flag makes any contact fail, here while the GPU is gone.
+    bool gone = false, sleeps = false, safe = true, fail = false;
+    int ejects = 0;
+    explicit DgpuFixture(GpuFixture& d) : driver(d) {}
+    bool supported() override { return true; }
+    bool present() override { return !gone; }
+    bool asleep() override { return !gone && sleeps; }
+    bool safe_display() override { return safe; }
+    bool disconnect() override {
+        ++ejects;
+        if (fail) throw std::runtime_error("fixture eject failure");
+        return driver.sleeping = gone = true;
+    }
+    void reconnect() override {
+        if (fail) throw std::runtime_error("fixture reconnect failure");
+        driver.sleeping = gone = false;
+        driver.target.current = 87; // The driver starts with its defaults.
+    }
+};
+void dgpu_mode(const std::filesystem::path& root) {
+    auto path = root / "dgpu-mode";
+    std::filesystem::create_directories(path);
+    auto owned = std::make_unique<GpuFixture>();
+    auto& driver = *owned;
+    auto gpu = std::make_unique<DgpuFixture>(driver);
+    auto& sw = *gpu;
+    auto slot = [&](int n, bool dgpu, int tgp, std::optional<int> target, std::optional<int> ma) {
+        auto p = profile();
+        p.disconnect_dgpu = dgpu;
+        p.gpu->tgp = tgp;
+        p.gpu->temp_target = target;
+        p.gpu->nvvdd_ma = ma;
+        write_json(path / ("userprofile_" + std::to_string(n) + ".json"), p, true);
+    };
+    slot(1, true, 120, 80, 125000);
+    slot(2, true, 110, 78, {});
+    slot(3, false, 115, 79, {});
+    {
+        ProfileStore store(path, false);
+        store.select(1);
+    }
+    Rig r(path, false, std::move(owned));
+    auto& c = *r.controller;
+    c.dgpu_switch(std::move(gpu));
+    c.start();
+    ULONGLONG now = GetTickCount64() + 5000;
+    auto ticks = [&] {
+        for (int i = 0; i < 3; ++i) c.tick(now += 5000);
+    };
+    auto shown = [&](const char* text) {
+        return c.presentation()["dgpuStatus"].get<std::string>().find(text) != std::string::npos;
+    };
+    ticks();
+    check(!sw.gone && !sw.ejects && shown("Waiting") && c.presentation()["dgpuDisconnect"] == true,
+          "the startup slot waits while another app keeps the GPU awake");
+    sw.sleeps = true;
+    sw.safe = false;
+    ticks();
+    check(!sw.ejects && shown("display"), "a GPU that drives a display is not disconnected");
+    sw.safe = true;
+    ticks();
+    check(sw.gone && sw.ejects == 1 && shown("is disconnected"), "it is disconnected once it sleeps");
+    check(c.execute(SlotSave{1}).code == 0, "a slot saves while the GPU is gone");
+    auto saved = read_json(path / "userprofile_1.json");
+    check(saved["disconnectDgpu"] == true && saved["gpu"]["nvvddMilliamps"] == 125000 &&
+              saved["gpu"]["tempTargetC"] == 80,
+          "that save keeps the choice and the settings only the driver knows");
+    r.state->writes.clear();
+    check(c.execute(SlotLoad{2}).code == 0 && sw.gone && !r.state->writes.empty() &&
+              c.presentation()["dgpuDisconnect"] == true,
+          "another slot that disconnects applies its EC settings and leaves the GPU disconnected");
+    check(c.execute(GpuUnlock{false}).code == 1, "driver commands are refused while the GPU is gone");
+    saved = c.execute(SlotSave{4}).code == 0 ? read_json(path / "userprofile_4.json") : Json{};
+    check(saved["gpu"]["tempTargetC"] == 78, "a slot loaded while the GPU is gone saves its own driver settings");
+    c.execute(SlotLoad{2});
+    check(c.execute(DgpuDisconnect{false}).code == 0 && !sw.gone, "a manual reconnect brings the GPU back");
+    ticks();
+    check(!sw.gone && driver.target.current == 78, "the active slot is then applied again");
+    c.execute(DgpuDisconnect{true});
+    ticks();
+    check(sw.gone && c.execute(SlotLoad{3}).code == 0 && !sw.gone && driver.target.current == 79,
+          "a slot with it off reconnects the GPU before its GPU settings");
+    sw.sleeps = false;
+    c.execute(SlotLoad{1});
+    ticks();
+    c.execute(SlotLoad{3});
+    sw.sleeps = true;
+    ticks();
+    check(!sw.gone && c.presentation()["dgpuDisconnect"] == false, "a slot with it off cancels a waiting disconnect");
+    sw.fail = true;
+    int ejects = sw.ejects;
+    c.execute(DgpuDisconnect{true});
+    ticks();
+    check(sw.ejects == ejects + 1 && shown("fixture eject failure"), "a failed disconnect is reported, not repeated");
+    sw.fail = false;
+    c.execute(DgpuDisconnect{true});
+    ticks();
+    sw.fail = true;
+    r.state->writes.clear();
+    check(c.execute(SlotLoad{3}).code == 0 && !r.state->writes.empty() && shown("fixture reconnect failure"),
+          "a failed reconnect is reported and the rest of the slot applies");
+    sw.fail = false;
+    check(c.execute(DgpuDisconnect{false}).code == 0 && shown("is connected"), "applying again retries it");
+    Rig other(root / "dgpu-unsupported");
+    check(other.controller->execute(DgpuDisconnect{true}).code == 1 &&
+              other.controller->presentation()["dgpuStatus"] == "",
+          "it is refused on other boards");
+}
 // A GPU with the V/F curve packets of vf_fixture. Its restart puts the driver's equations and offsets back to stock, as
 // measured on the RTX 5090 Laptop GPU.
 struct VfGpu : GpuFixture {
@@ -2835,6 +2945,7 @@ int main(int argc, char** argv) {
         gmxzgxx_firmware(root, false);
         gpu_integration(root);
         gpu_temp_target(root);
+        dgpu_mode(root);
         gpu_vf_curve(root);
         thermal(root);
         recovery(root);

@@ -173,13 +173,15 @@ int main(int argc, char** argv) try {
     auto tolerant = parse("{/*c*/\"cpu\":{\"pl1\":123},\"CPU\":{\"pl1\":44},\"unknown\":3}").get<UserProfile>();
     require(tolerant.cpu->pl1 == 123 && !Json(tolerant).contains("unknown"), "JSON comments/case/unknown");
     for (const auto& text :
-         {R"({"cpu":{"pl1":null}})", R"({"cpu":{"pl1":true}})", R"({"cpu":{"pl1":1.0}})",
+         {R"({"cpu":{"pl1":null}})", R"({"cpu":{"pl1":true}})", R"({"cpu":{"pl1":1.0}})", R"({"disconnectDgpu":1})",
+          R"({"disconnectDgpu":null})",
           R"({"cpu":{"pl1":2147483648}})", R"({"lighting":{"logoR":256}})", R"({"liquidCooler":{"pumpVoltage":"V8"}})"})
         fails([&] { parse(text).get<UserProfile>(); });
     for (const auto& text : {"[1,]", "{\"a\":1,}", "{\"a\":,}", "/*unterminated"}) fails([&] { parse(text); });
     auto defaults = parse("{}").get<UserProfile>();
     defaults.preflight("IDY_7Y");
-    require(defaults.fan->switch_ms == 100 && defaults.protection->threshold == 50 && !defaults.cooler,
+    require(defaults.fan->switch_ms == 100 && defaults.protection->threshold == 50 && !defaults.cooler &&
+                !defaults.disconnect_dgpu,
             "Omitted defaults");
     auto null_cpu = parse(R"({"cpu":null})").get<UserProfile>();
     require(!null_cpu.cpu, "Explicit null preserved");
@@ -309,6 +311,15 @@ int main(int argc, char** argv) try {
     auto persistence = area("persistence");
     ProfileStore store(persistence);
     require(store.settings().thermal.held == 0 && store.settings().last_slot == 0, "Missing settings clean");
+    for (bool dgpu : {true, false}) {
+        auto profile = defaults;
+        profile.gpu.reset();
+        profile.disconnect_dgpu = dgpu;
+        store.save(1, profile);
+        auto saved = store.load(1);
+        require(saved && !saved->gpu && saved->disconnect_dgpu == dgpu,
+                "dGPU disconnect round trip without GPU tuning");
+    }
     auto slot = defaults;
     slot.name = "Native fixture \xE2\x98\x83";
     slot.project_id = "IDY_7Y";

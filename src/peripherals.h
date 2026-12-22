@@ -62,6 +62,8 @@ bool local_dimming_available();
 // the line back. Not 1/2, which reruns the BIOS's GPU power method and notifies the NVIDIA driver without reaching the
 // panel (re/notes/Dimming.md).
 void set_local_dimming(bool);
+// The same BIOS method (GetSetULong) with another request; dgpu.cpp.
+uint8_t bios_request(uint64_t data);
 void ensure_uefi_flags(const std::function<void(const std::string&)>&);
 // The OEM's UEFI variable as the BIOS holds it, for a diagnostic report: the BIOS keeps the Control Center's
 // boot-time settings in it, and some BIOSes name it UniWillVariable (re/notes/ec_firmware_GMxTG0x_findings.md).

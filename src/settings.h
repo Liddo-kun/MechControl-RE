@@ -67,6 +67,7 @@ struct UserProfile {
     // such a slot leaves that hardware as it is.
     std::optional<CpuSettings> cpu = CpuSettings{};
     std::optional<GpuSettings> gpu = GpuSettings{};
+    bool disconnect_dgpu = false; // Controller::request_dgpu. False reconnects it.
     std::optional<ProtectionSettings> protection = ProtectionSettings{};
     std::optional<FanSettings> fan = FanSettings{};
     std::optional<BatterySettings> battery = BatterySettings{};

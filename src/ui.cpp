@@ -87,6 +87,7 @@ enum Id {
     voltageOffsetId,
     voltageApplyId,
     gpuTargetId,
+    dgpuId,
     boostId = 300,
     switchId,
     switchMsId,
@@ -723,6 +724,7 @@ private:
         slider(0, dbId, L"Dynamic Boost Max", 0, 1, 0, dbOnId);
         slider(0, gpuTargetId, L"GPU Temp Target", 0, 1, 0);
         check(0, keepAwakeId, L"Display-off wake crash workaround (dGPU mode)");
+        check(0, dgpuId, L"Fully disconnect dGPU");
         slider(0, nvId, L"NVVDD / Core current limit", 0, 1, 0);
         slider(0, msId, L"MSVDD / Fabric current limit", 0, 1, 0);
         slider(0, inputId, L"Board input current limit", 0, 1, 0);
@@ -1080,6 +1082,11 @@ private:
         note(cpuNote_, palette().error, 0);
         note(cpuPreset_, muted, ref(4));
         s.close();
+        // Between the cards: it must also be there while the GPU is disconnected.
+        auto dgpu = w(state_.value("dgpuStatus", std::string{}));
+        s.check(dgpuId, !dgpu.empty(), font_);
+        note(dgpu, muted, ref(2));
+        if (!dgpu.empty()) s.y += ref(12);
         s.open(L"GPU Power");
         c = s.columns({tgpId, dbId, gpuTargetId}, L"000 W");
         s.slide(tgpId, c, gpu);
@@ -1881,6 +1888,7 @@ private:
         // Text that changes the layout relays out the page; live readings only repaint the table.
         auto key = cpuNote_ + L'\n' + cpuPreset_ + L'\n' + powerHint_ + L'\n' + liveReason_ + L'\n' +
                    text(get(unlockId)) + L'\n' + bypassText_ + L'\n' + voltageText_ + L'\n' +
+                   w(state_.value("dgpuStatus", std::string{})) + L'\n' +
                    std::to_wstring(int(advanced_) + 4 * offered + 16 * tempTargetShown() +
                                    8 * state_.value("advanced", Json::object())
                                            .value("voltageOffset", Json::object())
@@ -2546,6 +2554,7 @@ private:
         case autoBootId:
         case keepAwakeId:
         case buttonLinkId:
+        case dgpuId:
         case updateCheckId: {
             bool on = checked(id);
             updating_ = true;
@@ -2559,6 +2568,8 @@ private:
                 request(GpuKeepAwakeApply{on});
             else if (id == buttonLinkId)
                 request(ButtonLinkApply{on});
+            else if (id == dgpuId)
+                request(DgpuDisconnect{on});
             else if (id == updateCheckId)
                 request(UpdateCheckApply{on});
             else if (
@@ -2880,6 +2891,7 @@ private:
                  flag = advanced.value("coolerFlag", Json::object());
             bool active = bypass.value("active", false), clearing = bypass.value("clearing", false);
             auto status = w(bypass.value("status", std::string{}));
+            checked(dgpuId, state_.value("dgpuDisconnect", false));
             checked(bypassId, active || clearing);
             enable(bypassId, bypass.value("available", false));
             checked(coolerFlagId, flag.value("connected", false));
@@ -2971,6 +2983,8 @@ private:
     void presentation(const Json& j, bool initial) {
         int readPage = j.value("readPage", -3), old = state_.value("activeSlot", -1);
         bool advanced = j.contains("advanced") && j["advanced"] != state_.value("advanced", Json());
+        for (auto key : {"dgpuDisconnect", "dgpuStatus"})
+            advanced |= j.contains(key) && j[key] != state_.value(key, Json());
         if (j.contains("fan") && state_.contains("fan") && j["fan"] != state_["fan"] &&
             !std::any_of(edited_.begin(), edited_.end(), [](int id) { return id >= curveId && id <= gpuChartId; }))
             boundPages_[1] = false;

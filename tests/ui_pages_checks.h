@@ -122,6 +122,11 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     capture(L"power-live-bottom");
     bottom(false);
     capture(L"power-live");
+    check(!IsWindowVisible(get(dgpuId)), "Fully disconnect dGPU is hidden where it is not supported");
+    presentation(Json{{"dgpuDisconnect", true}, {"dgpuStatus", "Waiting for the dGPU"}}, false);
+    check(IsWindowVisible(get(dgpuId)) && checked(dgpuId), "a supported board shows Fully disconnect dGPU as chosen");
+    pump();
+    capture(L"power-dgpu");
     check(IsWindowVisible(get(gpuTargetId)) && IsWindowEnabled(get(gpuTargetId)) &&
               text(get(gpuTargetId + 1000)) == L"83 °C",
           "the GPU temperature target shows the driver's value where the driver offers a range");

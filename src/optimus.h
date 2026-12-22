@@ -118,6 +118,8 @@ struct PanelAdapter {
     bool nvidia() const { return _wcsnicmp(instance.c_str(), L"PCI\\VEN_10DE&", 13) == 0; }
 };
 std::optional<PanelAdapter> panel_adapter();
+// Whether an active display is on the NVIDIA GPU; empty when no display is active or an adapter cannot be read.
+std::optional<bool> nvidia_drives_display();
 // A display's refresh rate and the lowest other rate it offers in its current resolution and colour depth; the
 // second is 0 when there is none.
 std::pair<DWORD, DWORD> refresh_rates(const std::wstring& display);

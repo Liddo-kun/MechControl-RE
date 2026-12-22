@@ -179,6 +179,7 @@ void from_json(const Json& j, UserProfile& v) {
     F("savedAt", saved_at);
     F("cpu", cpu);
     F("gpu", gpu);
+    F("disconnectDgpu", disconnect_dgpu);
     F("gpuFailsafe", protection);
     F("fan", fan);
     F("battery", battery);
@@ -193,6 +194,7 @@ void to_json(Json& j, const UserProfile& v) {
     PUT("savedAt", saved_at);
     OPT("cpu", cpu);
     OPT("gpu", gpu);
+    PUT("disconnectDgpu", disconnect_dgpu);
     OPT("gpuFailsafe", protection);
     OPT("fan", fan);
     OPT("battery", battery);

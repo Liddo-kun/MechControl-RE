@@ -106,6 +106,19 @@ setting existed leave it as it is. The slider is hidden on GPUs whose driver off
 adjustable target. On a laptop in hybrid mode it appears once the Power page has been shown
 while the GPU was awake.
 
+## Fully disconnect dGPU
+
+**Power > Fully disconnect dGPU**, on machines whose BIOS offers it, disconnects the NVIDIA GPU: it is
+powered off and disappears from Device Manager until you untick the box. The box takes effect when you
+click it; save the profile to keep the choice, and a profile saved with it off reconnects the GPU.
+Unticking it loads the active profile again, so save other changes first.
+
+The GPU can only be disconnected while it is asleep. Apps that use it (game streaming hosts, overlays,
+monitoring tools) and monitors connected to it keep it awake; MechControl waits, says so under the box,
+and does not close anything. Windows always starts with the GPU connected, so a profile with the box
+ticked disconnects it again after each start. Exiting MechControl leaves it disconnected; restarting
+Windows brings it back.
+
 ## Display-off wake crash workaround
 
 **Power > Display-off wake crash workaround (dGPU mode)** works around an NVIDIA driver fault

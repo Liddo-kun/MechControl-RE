@@ -14,7 +14,9 @@ bool Controller::gpu_extend() const {
 }
 int Controller::gpu_min() const { return gpu_unlocked_ && gpu_extend() ? gpu_unlock_min() : limits_.tgp.min; }
 int Controller::gpu_max() const { return gpu_unlocked_ && gpu_extend() ? gpu_unlock_max() : limits_.tgp.max; }
+static constexpr auto gpu_disconnected = "The dGPU is disconnected (Power > Fully disconnect dGPU)";
 std::string Controller::nvidia_unavailable() const {
+    if (dgpu_absent_) return gpu_disconnected;
     if (!nvidia_error_.empty()) return nvidia_error_;
     if (!nvidia_available_) return "No NVIDIA GPU control on this machine";
     return gpu_extend()
@@ -23,6 +25,7 @@ std::string Controller::nvidia_unavailable() const {
 }
 nv::Power& Controller::open_nvidia() {
     // Checked here because the catch below would take a busy driver for an unavailable one.
+    if (dgpu_absent_) throw std::runtime_error(gpu_disconnected);
     if (nvidia_busy_) throw std::runtime_error("NVIDIA operation in progress; try again in a few seconds");
     if (gpu_driver_uncertain_) throw std::runtime_error(nvidia_error_);
     if (nvidia_) return *nvidia_;
@@ -103,7 +106,7 @@ nv::ProfilePlan Controller::plan_gpu(const GpuSettings& settings, bool automatic
                           (gpu_unlocked_ && settings.bios_override_enabled != true);
     if (nvidia_ && needs_currents) nvidia_work([&] { currents = nvidia_->currents(); });
     auto plan = nv::plan_profile(settings, automatic, gpu_extend(), l.min, l.max, lo, hi, nvidia_ && nvidia_->enabled,
-                                 nvidia_available_, currents, [this](bool unlock, const GpuSettings& g) {
+                                 nvidia_available_ && !dgpu_absent_, currents, [this](bool unlock, const GpuSettings& g) {
                                      bool restart = false;
                                      nvidia_work([&] { restart = nvidia_->needs_restart(unlock, g); });
                                      return restart;
@@ -279,6 +282,7 @@ ControlResult Controller::run(const GpuUnlock& c) {
 // DLPPC and the temperature target need only NVAPI, so unsupported BIOS limits (no nv::Power) do not block them.
 // A refused connection clears the feature's flag.
 void Controller::open_api(bool& available, const std::string& unavailable, const char* feature) {
+    if (dgpu_absent_) throw std::runtime_error(gpu_disconnected);
     if (nvidia_busy_) throw std::runtime_error("NVIDIA operation in progress; try again in a few seconds");
     if (gpu_driver_uncertain_) throw std::runtime_error(nvidia_error_);
     if (nvidia_ || api_) return;
