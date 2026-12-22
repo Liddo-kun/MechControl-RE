@@ -3616,7 +3616,7 @@ private:
                 continue;
             }
             if (result.kind == ResultKind::keyboardBrightness) {
-                worker_->request(KeyboardBrightness{});
+                worker_->request(KeyboardBrightness{uint8_t(result.sequence)});
                 continue;
             }
             if (result.kind == ResultKind::perfKeyFailed) {
@@ -4056,6 +4056,8 @@ private:
                 DWORD value = *reinterpret_cast<const DWORD*>(s->Data);
                 // Modern Standby turns the display off before it sleeps: the earliest reliable warning.
                 if (s->PowerSetting == displayState && value == 0) powerTransition(PowerTransition::display_off);
+                if (s->PowerSetting == displayState && value == 1)
+                    worker_->request(PowerTransition{PowerTransition::display_on});
                 if (s->PowerSetting == powerSource) worker_->request(AcEvent{value == 0});
             }
             return TRUE;

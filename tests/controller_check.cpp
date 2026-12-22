@@ -2222,6 +2222,14 @@ void button_color(const std::filesystem::path& root) {
     c.tick();
     check(std::ranges::any_of(r.state->writes, [](auto& w) { return w.first == 0x783; }),
           "CPU limits the EC took from the shown mode are written again");
+    b[0x490] = 0; // The adapter goes, and the EC clears the bit.
+    b[0x727] &= ~0x40;
+    c.tick(GetTickCount64() + 31000);
+    check(load(3) == Shown{Mode::office} && load(1) == Shown{Mode::custom}, "the color follows the profile on battery");
+    b[0x490] = 1;
+    b[0x727] |= 0x40;
+    c.tick(GetTickCount64() + 62000);
+    c.tick();
     busy = true;
     shown.clear();
     c.execute(SlotLoad{3});
@@ -2230,6 +2238,15 @@ void button_color(const std::filesystem::path& root) {
     b[0x72B] = 5;
     c.execute(PowerTransition{PowerTransition::shutdown});
     check(b[0x72B] == 1, "exit releases the button light hold");
+    busy = false;
+    shown.clear();
+    c.execute(PowerTransition{PowerTransition::display_off});
+    c.tick(GetTickCount64() + 5000);
+    c.execute(PowerTransition{PowerTransition::display_on});
+    c.tick();
+    check(shown.empty(), "the light is left alone while the display is off and just after");
+    c.tick(GetTickCount64() + 3100);
+    check(shown == Shown{Mode::office}, "a short standby, which sends no resume, gets the color back too");
 }
 void monitor(const std::filesystem::path& root) {
     Rig r(root / "monitor");

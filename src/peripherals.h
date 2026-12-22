@@ -18,7 +18,7 @@ public:
     bool available(int) const;
     void zone(int, const config::Zone&, bool flash = false, bool color_only = false);
     void change(int, const config::Zone&, bool flash = false, bool color_only = false);
-    bool cycle_keyboard_brightness(ULONGLONG now);
+    bool brightness_key(uint8_t event, ULONGLONG now); // WMI event 0xB1 down, 0xB2 up, 0xB9 up and then off.
     config::Zone logo();
     void apply(const config::LightingSettings&);
     void capture(config::LightingSettings&);
@@ -30,6 +30,7 @@ public:
     void restore_ec_bar();
     void idle(int);
     void resume(ULONGLONG now);
+    void display_on(ULONGLONG now);
     void tick(ULONGLONG now, std::optional<DWORD> idle_ms = {});
     const config::LightingState& intent() const { return state_; }
 

@@ -280,13 +280,13 @@ detached thread through WinHTTP (delay-loaded, with 15 s timeouts). The thread p
 `Delivery`, which drops a reply that comes after shutdown, so nothing waits for it. The UI compares
 the tag with `MECHCONTROL_VERSION` from CMake and, for an automatic check, shows a tray balloon once
 per newer version. Clicking the balloon opens the About tab. Pre-release tags never match.
-`perf_key.*` listens for two WMI events. With activation set, the performance key raises `0xB0`
+`perf_key.*` listens for four WMI events. With activation set, the performance key raises `0xB0`
 (`AcpiTest_EventULong`) instead of changing a mode, as for the OEM service, which cycles its modes on it.
 A detached thread waits without polling and posts each press through `Delivery`.
 The UI loads the next saved slot of 3, 4 and 5 after the selected one, through the same preflight as a
 click, and shows a tray balloon as it starts. A performance key press while an operation runs is dropped.
-The keyboard brightness key (`0xB9`) instead queues a step on the worker. `Lighting` cycles a HID
-keyboard through four levels and off, saves the new intent and counts the press as idle-timer activity.
+The keyboard brightness keys (`0xB1` down, `0xB2` up, `0xB9` cycle) instead queue a step on the worker.
+`Lighting` steps a HID keyboard through 10, 25, 50 and 100, saves the new intent and counts the press as idle-timer activity.
 It leaves keyboards driven by the EC alone.
 `button_light.*` sets the performance button's color, which the BIOS derives from the EC's mode and no
 register holds. It is offered where the DSDT's handler for ACPI event `0x90` reads the mode bits for
@@ -294,20 +294,25 @@ this customer ID; there is no model list. A mode change raises event `0x88` (pow
 later `0x90` (light only). `show` starts a change with Custom selected, follows the EC's event queue
 (`0xD8`-`0xDE`) until `0x88` has gone out, and selects the wanted mode for about 8 ms around `0x90`. It
 then holds the color through `0x72B` bit 2, which stops `0x90` on fan boost and mode changes; exit
-releases it. It runs on the worker for about 0.2 s at raised priority with a high-resolution timer.
+releases it. On battery the EC keeps Custom off, so `show` swaps only the mode bits around `0x90`, never
+sets Custom, and gives the EC's own mode's color where Custom's is asked for. It runs on the worker for
+about 0.2 s at raised priority with a high-resolution timer.
 With `linkButtonColor` on (a setting, off by default), `refresh_button` gives slots 3, 4 and 5 the
 Office, Gaming and Turbo colors and everything else Custom's. It runs from `tick`, which also repeats
-it after resume and after the slot is re-applied, tries up to five times when Windows ran it late or
+it after resume, 3 s after the display comes back on (the BIOS resets the light then, and a short
+Modern Standby sends no resume) and after the slot is re-applied, tries up to five times when Windows ran it late or
 the EC was busy, and rewrites the CPU limits if the EC took the shown mode's. The box above the profile buttons is hidden
-where the light is not offered. `Profiles/boards.json` has the colors, painted over the three profile
-buttons, for boards where they were seen; others get the light without them.
+where the light is not offered. `button_light::colors` reads the colors painted over the
+three profile buttons from the same DSDT method, which sets three pins for each mode: blue, green and red
+on both boards seen. Where the method has another form, the light is offered without them.
 `peripherals.*`, `cooler.*` and `ble.*` own HID lighting and BLE operations. The keyboard is the
 first usage-1 ITE controller that is not one of the OEM app's light-bar products, some of which
 also report usage 1. A single-zone RGB
 keyboard has no HID controller; where EC support byte 2 reports one, its zone is written through
 the EC instead. Before lighting it the app turns on China mode, which lets the host set the
 color, if the EC has not yet done so on an Fn key. What the EC holds replaces the saved intent before that is shown, captured
-into a slot, or restored after the idle timer or sleep. A per-key ITE 8291 keyboard
+into a slot, or restored after the idle timer or sleep. A HID keyboard and light bar are also restored after the
+display comes back on, because a short Modern Standby sends no resume. A per-key ITE 8291 keyboard
 (`048D:CE00` revision 0.03) is one zone too: every key gets the zone's color. So is a four-zone
 keyboard (usage page `0xFF12`): each of its zones gets the color. A light bar
 that EC support byte 1 reports and no HID controller has is written through the EC as well;

@@ -393,8 +393,12 @@ void button_light_checks() {
     g.button_light_hold(true);
     require(s->bytes[0x72B] == 5, "the button light hold sets its bit alone");
     s->calls.clear();
-    refuses([&] { button_light::show(ec, g, button_light::Mode::turbo); }, "no button color without Custom mode");
-    require(writes(*s).empty(), "which writes nothing");
+    s->bytes[0x751] = 0x80;
+    refuses([&] { button_light::show(ec, g, button_light::Mode::turbo); }, "on battery it waits for the EC's events");
+    require(std::ranges::none_of(writes(*s), [](auto& w) { return w.first == 0x727 && (w.second & 0x40); }) &&
+                (s->bytes[0x751] & 0x90) == 0x80,
+            "without ever selecting Custom, and puts the battery mode back");
+    s->bytes[0x751] = 0;
     s->bytes[0x727] = 0xC0;
     refuses([&] { button_light::show(ec, g, button_light::Mode::turbo); }, "an EC whose events do not follow is refused");
     require(s->bytes[0x727] == 0xC0 && !(s->bytes[0x751] & 0x90), "after which its mode is as before");
@@ -404,12 +408,33 @@ void button_light_checks() {
         for (auto& [name, code] : std::map<std::string, std::string>{{"QKUD", body}, {"_Q90", event}})
             t += std::string("\x14") + char(0x40 | ((code.size() + 7) & 15)) + char((code.size() + 7) >> 4) + name +
                  std::string(1, 0) + code;
-        return button_light::supported({reinterpret_cast<const uint8_t*>(t.data()), t.size()}, 0xD7);
+        return button_light::colors({reinterpret_cast<const uint8_t*>(t.data()), t.size()}, 0xD7);
     };
     std::string modes = "CUME\xA0TBMEUFME";
-    require(offered("QKUD", "\x93MOID\x0A\x05\x93MOID\x0A\x17" + modes), "a listed customer has the light");
+    require(offered("QKUD", "\x93MOID\x0A\x05\x93MOID\x0A\x17" + modes).has_value(), "a listed customer has the light");
     require(!offered("QKUD", "\x93MOID\x0A\x05\x93MOID\x0A\x20" + modes), "an unlisted customer has not");
     require(!offered("PMSF", modes) && !offered("QKUD", "CUME"), "no light without its handler or the mode bits");
+    // The pin calls as the BIOSes have them, for Turbo, Office and Gaming in that order.
+    auto block = [](int turbo, int office, std::string calls) {
+        return "\x93TBME" + std::string(1, char(turbo)) + "\x93UFME" + std::string(1, char(office)) + calls;
+    };
+    auto amd = [](int b, int g, int r) {
+        return std::string("M010\x0A\x9C") + char(b) + "M010\x0A\x9B" + char(g) + "M010\x0A\x0B" + char(r);
+    };
+    auto intel = [](int b, int g, int r) {
+        std::string calls;
+        for (auto [pin, level] : {std::pair{0x11, b}, {0x10, g}, {0x0F, r}})
+            calls += std::string("^^^^.PGPISGOV\x0C") + char(pin) + "\x05\x16" + '\0' + char(level);
+        return calls;
+    };
+    using Colors = std::vector<std::string>;
+    require(offered("QKUD", "CUME" + amd(0, 1, 0) + block(1, 0, amd(0, 0, 1)) + block(0, 1, amd(1, 1, 1)) +
+                                block(0, 0, amd(0, 1, 1))) == Colors{"0xD0D4D8", "0xFFC400", "0xE53935"},
+            "X6HP45xU: white, yellow, red");
+    require(offered("QKUD", "CUME" + intel(1, 1, 1) + block(1, 0, intel(1, 0, 1)) + block(0, 1, intel(0, 1, 0)) +
+                                block(0, 0, intel(1, 0, 0))) == Colors{"0x1DB954", "0x2F7BFF", "0xC94FE0"},
+            "X6AR55xY: green, blue, purple");
+    require(offered("QKUD", modes)->empty(), "a light whose pins cannot be read is offered without colors");
 }
 void ended_worker(const std::filesystem::path& scratch) {
     Log log(scratch / L"ended.log");

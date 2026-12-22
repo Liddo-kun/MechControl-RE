@@ -647,12 +647,16 @@ std::vector<std::string> Controller::start() {
     }
     if (peripheral_hardware_ && !button_show_) try {
             auto id = session_.transport().read(button_light::customer);
-            if (button_light::supported(button_light::read_dsdt(), id))
+            std::string found = "Not offered: the BIOS has none";
+            if (auto colors = button_light::colors(button_light::read_dsdt(), id)) {
+                button_colors_ = *colors;
                 button_show_ = [this](button_light::Mode mode) {
                     return button_light::show(session_.transport(), *session_.guard, mode);
                 };
-            diagnostic_(std::string("[Button light] ") + (button_show_ ? "Offered" : "Not offered: the BIOS has none") +
-                        " (customer " + hex_text(id & 0x3F) + ")");
+                found = button_colors_.empty() ? "Offered, colors not read" : "Offered, colors";
+                for (auto& color : button_colors_) found += " " + color;
+            }
+            diagnostic_("[Button light] " + found + " (customer " + hex_text(id & 0x3F) + ")");
         } catch (const std::exception& ex) {
             diagnostic_(std::string("[Button light] Not offered: ") + ex.what());
         }
@@ -870,7 +874,7 @@ void Controller::boost(bool value) {
 // With the setting on, slots 3, 4 and 5, which the performance key loads, show the button color of Office, Gaming and
 // Turbo; everything else shows Custom's. The tick after each change compares the CPU limits the EC runs with those
 // requested: had it seen the other mode, it would keep that mode's limits until they are written again.
-void Controller::refresh_button() {
+void Controller::refresh_button(ULONGLONG now) {
     using button_light::Mode;
     auto& ec = session_.transport();
     const auto& p = session_.profile;
@@ -883,7 +887,7 @@ void Controller::refresh_button() {
             batch(cpu_writes(p, cpu()));
             diagnostic_("[Button light] The EC took the shown mode's CPU limits; wrote the requested ones again");
         }
-        if (wanted == button_shown_ || resume_at_ || reapply_ || custom_off_ || thermal_->tripped()) return;
+        if (wanted == button_shown_ || now < button_at_ || resume_at_ || reapply_ || thermal_->tripped()) return;
         button_check_ = wanted != Mode::custom && features_.cpu_power() && limits_kept();
         // Too late or the EC was busy: the next tick tries again, five times at most.
         bool shown = button_show_(wanted);
@@ -1465,7 +1469,7 @@ std::optional<Sensors> Controller::tick(ULONGLONG now) {
         }
         thermal_->enforce(true);
     }
-    if (button_show_) refresh_button();
+    if (button_show_) refresh_button(now);
     tick_dgpu(now);
     poll_battery(now);
     charge_limit(now);
@@ -1597,6 +1601,16 @@ ControlResult Controller::run(const AcEvent& c) {
     return {};
 }
 ControlResult Controller::run(const PowerTransition& c) {
+    // A short Modern Standby sends no Resume, only display off and on. The keyboard can come back from it dark, and the
+    // BIOS shows Custom's color on the performance button.
+    if (c.kind == PowerTransition::display_on) {
+        if (!std::exchange(display_off_, false)) return {}; // It was only dimmed.
+        forget_button();
+        button_at_ = GetTickCount64() + 3000;
+        if (lighting_) lighting_->display_on(GetTickCount64());
+        return {};
+    }
+    if (c.kind == PowerTransition::display_off) display_off_ = true;
     if (c.kind == PowerTransition::suspend && lighting_) lighting_->sync(); // Resume restores the saved intent.
     // The color stays until the next mode change, which the BIOS then shows as usual.
     if (c.kind == PowerTransition::shutdown && button_show_) try {
@@ -1805,10 +1819,10 @@ ControlResult Controller::run(const LightingApply& c) {
     lighting_->change(c.zone, c.settings, c.flash, c.color_only);
     return {.text = "Lighting applied; intent updated, persistence failures are logged", .applied = true};
 }
-ControlResult Controller::run(const KeyboardBrightness&) {
+ControlResult Controller::run(const KeyboardBrightness& c) {
     if (!lighting_) return {};
     writes_started_ = true;
-    return {.applied = lighting_->cycle_keyboard_brightness(GetTickCount64())};
+    return {.applied = lighting_->brightness_key(c.event, GetTickCount64())};
 }
 ControlResult Controller::run(const LightingIdle& c) {
     if (!lighting_) throw std::runtime_error("Lighting owner unavailable");

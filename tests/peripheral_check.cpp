@@ -102,20 +102,37 @@ void lighting(const std::filesystem::path& root) {
     check(reports.empty(), "resume respects eight-second HID settle");
     owner.tick(9000, 3000);
     check(reports.size() == 3, "resume restores enabled keyboard only");
-    // The keyboard slider is not limited to the OEM steps. The key must preserve RGB and change the
+    reports.clear();
+    owner.display_on(1000);
+    owner.tick(9000, 3000);
+    check(reports.size() == 3, "so does the display coming back on");
+    owner.tick(9001, 10000);
+    reports.clear();
+    owner.display_on(1000);
+    owner.tick(9000, 10000);
+    check(reports.empty(), "but not a keyboard the idle timer turned off");
+    owner.tick(9001, 1000);
+    // The keyboard slider is not limited to the key's steps. The key must preserve RGB and change the
     // saved intent too, or resume and profile capture will undo the change.
     state->writes.clear();
-    for (int level : {50, 0, 8, 22, 36}) {
+    using Press = std::pair<int, int>;
+    for (auto [event, level] :
+         {Press{0xB9, 50}, {0xB2, 100}, {0xB9, 0}, {0xB2, 10}, {0xB1, 0}, {0xB9, 10}, {0xB9, 25}}) {
         reports.clear();
         auto expected = level ? HidReport{0, 8, 2, 1, 1, uint8_t(level), 8, 0, 0}
                               : HidReport{0, 0x1A, 0, 0, 0, 0, 0, 0, 1};
-        check(owner.cycle_keyboard_brightness(10000) && !reports.empty() && reports.back() == std::pair{0, expected},
-              "brightness key steps up from 41, wraps through off and powers back on");
+        check(owner.brightness_key(uint8_t(event), 10000) && !reports.empty() &&
+                  reports.back() == std::pair{0, expected},
+              "brightness keys step from 41, through off and back on");
     }
+    for (int event : {0xB2, 0xB2}) owner.brightness_key(uint8_t(event), 10000);
+    reports.clear();
+    check(!owner.brightness_key(0xB2, 10000) && reports.empty(), "brightness up stops at 100");
+    for (int event : {0xB1, 0xB1}) owner.brightness_key(uint8_t(event), 10000);
     reports.clear();
     owner.tick(11000, 15000);
     check(reports.empty() && state->writes.empty() &&
-              read_json(root / "lighting_state.json").get<LightingState>().keyboard == Zone{true, 4, 255, 61, 36},
+              read_json(root / "lighting_state.json").get<LightingState>().keyboard == Zone{true, 4, 255, 61, 25},
           "WMI key counts as activity, preserves keyboard color and writes no EC bytes");
     LightingState invalid;
     invalid.keyboard.reset();
@@ -181,7 +198,10 @@ void keyboard_on_ec(const std::filesystem::path& root) {
     Lighting owner(session, store, log, false);
     check(owner.available(0) && !owner.available(2) && !owner.available(3),
           "support byte 2 bit 2 offers the keyboard without a HID controller, and nothing else");
-    check(!owner.cycle_keyboard_brightness(100) && state->writes.empty(), "the EC handles its own brightness key");
+    check(!owner.brightness_key(0xB9, 100) && state->writes.empty(), "the EC handles its own brightness key");
+    owner.display_on(100);
+    owner.tick(8200, 0);
+    check(state->writes.empty(), "and its own keyboard when the display comes back on");
     {
         // A GM5AGFO (Monster ABRA A5 V19.3, EC 71.0) after boot, before any Fn backlight key: China mode is off.
         auto off = std::make_shared<FakeState>(*state);

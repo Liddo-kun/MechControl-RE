@@ -26,16 +26,17 @@ The laptop's performance key loads the next saved profile of slots 3, 4 and 5, a
 tells which one. Empty slots are skipped. Where the EC does not pass the
 key to Windows, it does nothing.
 
-On laptops that send the keyboard brightness key (usually **Fn+Space**) to Windows,
-MechControl cycles the ITE keyboard backlight through four levels and off. If no
+On laptops that send their keyboard brightness keys to Windows, MechControl sets the ITE keyboard
+backlight to 10, 25, 50 or 100%: one key (usually **Fn+Space**) cycles up through them and then off, or two keys
+(**Fn+F6** and **Fn+F7** on some models) go down and up. If no
 color is set, the first press lights it white.
 
 **Link Perf Mode Button Color**, above the profile buttons, gives the performance button the
 color of the laptop maker's Office, Gaming or Turbo mode while Profile 3, 4 or 5 is loaded. Other
 profiles keep its normal color. Power and fans do not change. It is experimental, off by default and
-appears only where the BIOS controls this light. Where the colors are known for the laptop, they are shown over
-those profiles. After sleep the color returns a few seconds later. On battery it stays as it was
-until the adapter is connected again.
+appears only where the BIOS controls this light. The colors, read from the BIOS, are shown over
+those profiles. After sleep the color returns a few seconds later. On battery, where
+the EC turns custom control off, the other profiles show the color of the mode the EC runs instead.
 
 To start MechControl at logon, create a Task Scheduler task for the full executable
 path that runs with highest privileges, has no execution time limit and is allowed

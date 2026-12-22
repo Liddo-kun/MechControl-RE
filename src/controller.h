@@ -94,7 +94,9 @@ struct LightingApply {
 struct LightingIdle {
     int seconds;
 };
-struct KeyboardBrightness {};
+struct KeyboardBrightness {
+    uint8_t event; // Lighting::brightness_key
+};
 // Application setting: the performance button's color follows the profile; see Controller::refresh_button.
 struct ButtonLinkApply {
     bool enabled;
@@ -159,7 +161,7 @@ struct Visibility {
 struct Resume {};
 // Lifecycle events that turn the EC bypass off.
 struct PowerTransition {
-    enum Kind { display_off, suspend, shutdown } kind;
+    enum Kind { display_off, display_on, suspend, shutdown } kind;
 };
 // Never saved; see Controller::bypass.
 struct EcBypassApply {
@@ -433,7 +435,7 @@ private:
     void watch_bypass();
     void cooler_flag(bool connected);
     void ensure_cooler_flag(const char* when);
-    void refresh_button();
+    void refresh_button(ULONGLONG now);
     void forget_button() { // Something else may have changed the light since.
         if (button_shown_ != button_light::Mode::custom) button_shown_.reset();
     }
@@ -522,11 +524,14 @@ private:
     ULONGLONG optimus_at_ = 0;         // The display-mode check after a resume.
     ULONGLONG display_service_at_ = 0; // NVIDIA's display service is started again, after startup stopped it.
     bool display_pending_ = false; // A check box changed the key or entry; no live GPU restart until Windows restarts.
+    bool display_off_ = false;
     // The performance button's light: null where the BIOS does not show it; see refresh_button.
     std::function<bool(button_light::Mode)> button_show_;
+    std::vector<std::string> button_colors_; // button_light::colors, for the window.
     std::optional<button_light::Mode> button_shown_ = button_light::Mode::custom; // Empty: not known.
     bool button_check_ = false;                                                   // Compare the CPU limits next tick.
-    int button_tries_ = 0;                                                        // Of the color wanted now.
+    ULONGLONG button_at_ = 0; // The light is left alone until then, after the display comes back on.
+    int button_tries_ = 0;    // Of the color wanted now.
     std::function<void(std::function<void()>)> run_blocking_; // Existing joined wait path; never moves EC work.
     EcSession& session_;
     const config::Validation& features_;

@@ -233,13 +233,6 @@ bool board_listed(const std::filesystem::path& file, const char* feature, const 
     return std::ranges::any_of(names,
                                [&](const std::string& name) { return has_word(board, lower_invariant(wide(name))); });
 }
-std::vector<std::string> board_button_colors(const std::filesystem::path& file, const std::string& baseboard) {
-    auto board = lower_invariant(wide(baseboard));
-    const auto root = read_json(file);
-    for (auto& [name, colors] : root.at("buttonColors").at("baseboards").items())
-        if (has_word(board, lower_invariant(wide(name)))) return colors.get<std::vector<std::string>>();
-    return {};
-}
 Selection select_profile(
     const std::filesystem::path& dir, const Identity& id,
     const std::function<std::optional<std::filesystem::path>(const std::vector<std::filesystem::path>&)>& manual,

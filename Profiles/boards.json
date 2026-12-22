@@ -10,11 +10,5 @@
       "XxAF5xxx", "XxAF5xxx_mLED",
       "L16P"
     ]
-  },
-  "buttonColors": {
-    "note": "The colors the performance button shows in the Office, Gaming and Turbo modes, as seen on the machine. They only mark profiles 3, 4 and 5 in the window; boards differ in how the light is wired, so add one only after seeing it.",
-    "baseboards": {
-      "X6AR55xY": ["0x1DB954", "0x2F7BFF", "0xC94FE0"]
-    }
   }
 }

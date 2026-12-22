@@ -78,7 +78,6 @@ public:
     config::Validation validation;
     std::optional<uint8_t> battery_bit3; // Unknown only when battery control is disabled.
     bool ac_auto_boot = false;           // The baseboard is listed for it in Profiles/boards.json.
-    std::vector<std::string> button_colors; // From Profiles/boards.json; empty when not known for the baseboard.
     FanSnapshot fans;
     std::unique_ptr<WriteGuard> guard;
 };

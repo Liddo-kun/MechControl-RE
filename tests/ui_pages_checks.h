@@ -293,7 +293,7 @@ void Application::checkPages(const std::filesystem::path& directory, const std::
     });
     check(text(get(keyboard + 1004)) == L"40 %" && edited_.empty(),
           "keyboard color box and brightness slider apply to the zone");
-    delivery_->post({ResultKind::keyboardBrightness});
+    delivery_->post({ResultKind::keyboardBrightness, 0xB9});
     wait([&] { return text(get(keyboard + 1004)) == L"50 %"; });
     check(text(get(keyboard + 1002)) == L"200" && checked(keyboard),
           "keyboard brightness event updates the visible slider without changing the color");

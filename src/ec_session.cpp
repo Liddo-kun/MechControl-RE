@@ -148,7 +148,6 @@ EcSession::EcSession(
     try {
         ac_auto_boot = config::board_listed(directory.parent_path() / "boards.json", "acAutoBoot", identity.baseboard);
         if (ac_auto_boot) listed = "offered, baseboard listed";
-        button_colors = config::board_button_colors(directory.parent_path() / "boards.json", identity.baseboard);
     } catch (const std::exception& ex) {
         listed = std::string("not offered, Profiles/boards.json not read: ") + ex.what();
     }
