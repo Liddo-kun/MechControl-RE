@@ -15,15 +15,16 @@ MechControl is a native C++ Windows app. It needs no .NET runtime and keeps its 
 - **CPU power:** PL1, PL2, PL4 and the CPU temperature limit
 - **GPU power:** TGP, Dynamic Boost and the NVIDIA GPU temperature target. With an RTX 40 or newer GPU, an optional NVIDIA unlock raises the power ceiling and lets you change the GPU current limits.
 - **GPU V/F curve:** edits the NVIDIA GPU's voltage-frequency curve itself, not only offsets on top of it, with a memory overclock. Saved per profile and written again after sleep or a driver restart.
+- **Fully disconnect dGPU:** powers off the NVIDIA GPU and removes it from Windows, without a restart, where the BIOS offers it. Saved per profile.
 - **Fans:** boost, custom fan curves, linked CPU/GPU fans, fan ramp speed
 - **Thermal failsafe:** holds the GPU at minimum power if it stays too hot
 - **Battery:** charge modes, a charge limit, AC auto boot (start when power is connected) on boards known to have it, and battery info
-- **Lighting:** keyboard, light bar, logo and idle timeout
+- **Lighting:** keyboard, light bar, logo and idle timeout, the laptop's keyboard brightness keys, and optionally the performance button's color linked to the profile
 - **Display:** mini-LED local dimming; on some NVIDIA laptops, opt-in G-SYNC and Advanced Optimus unlocks
 - **Bluetooth liquid cooler:** fan, pump and RGB
 - **Advanced (Power tab):** EC power-limit bypass where the model supports it (never saved; turns itself off on sleep, display off, AC loss and exit), the EC's liquid cooler connection flag, and a CPU core voltage offset (undervolt) where the BIOS takes one from the OEM app
 - **Profiles:** 5 slots. The last one used loads at startup. You can switch profiles from the tray icon, or cycle slots 3, 4 and 5 with the laptop's performance key.
-- **Monitoring:** live temperatures, fan speeds and power. Fan RPM can also be published as Windows performance counters.
+- **Monitoring:** live temperatures, fan speeds and power, and on RTX 50 GPUs the hotspot and memory temperatures the NVIDIA driver hides. Fan RPM can also be published as Windows performance counters.
 - **Update notice:** the About tab says when a newer release is on GitHub (checked daily; can be turned off). It never downloads or installs anything.
 - **Command line (optional):** `mcctl.exe` reads and changes GPU/CPU power, NVIDIA current limits, fan boost, the EC bypass and the cooler flag on the running app, for scripts and agents.
 
