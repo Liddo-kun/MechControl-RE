@@ -433,7 +433,11 @@ void Lighting::idle(int seconds) {
         restore(false);
     }
 }
-void Lighting::resume(ULONGLONG now) { resume_at_ = now + 8000; }
+// Restored after 4 s and again after 8, for a controller that is slow to reconnect to USB.
+void Lighting::resume(ULONGLONG now) {
+    resume_at_ = now + 4000;
+    resume_again_ = true;
+}
 void Lighting::display_on(ULONGLONG now) {
     if (!keyboard_on_ec()) resume(now); // The EC keeps its own keyboard, whose level may have changed since sync().
 }
@@ -450,7 +454,7 @@ void Lighting::restore(bool reopen) {
 void Lighting::tick(ULONGLONG now, std::optional<DWORD> idle_ms) {
     if (io_busy_) return; // The shared timer can sample safety while a HID operation is joined.
     if (resume_at_ && now >= resume_at_) {
-        resume_at_ = 0;
+        resume_at_ = std::exchange(resume_again_, false) ? now + 4000 : 0;
         if (!sleeping_) restore(true); // Otherwise the next input does.
     }
     if (state_.idle_seconds <= 0) return;

@@ -98,20 +98,24 @@ void lighting(const std::filesystem::path& root) {
     check(reports.size() == 3 && reports.front().first == 0, "input wake restores keyboard intent");
     reports.clear();
     owner.resume(1000);
-    owner.tick(8999, 3000);
-    check(reports.empty(), "resume respects eight-second HID settle");
-    owner.tick(9000, 3000);
+    owner.tick(4999, 3000);
+    check(reports.empty(), "resume respects four-second HID settle");
+    owner.tick(5000, 3000);
     check(reports.size() == 3, "resume restores enabled keyboard only");
-    reports.clear();
-    owner.display_on(1000);
+    owner.tick(8999, 3000);
     owner.tick(9000, 3000);
-    check(reports.size() == 3, "so does the display coming back on");
-    owner.tick(9001, 10000);
+    owner.tick(13000, 3000);
+    check(reports.size() == 6, "and once more four seconds later");
     reports.clear();
     owner.display_on(1000);
-    owner.tick(9000, 10000);
+    owner.tick(5000, 3000);
+    check(reports.size() == 3, "so does the display coming back on");
+    owner.tick(5001, 10000);
+    reports.clear();
+    owner.display_on(1000);
+    owner.tick(5000, 10000);
     check(reports.empty(), "but not a keyboard the idle timer turned off");
-    owner.tick(9001, 1000);
+    owner.tick(9000, 1000);
     // The keyboard slider is not limited to the key's steps. The key must preserve RGB and change the
     // saved intent too, or resume and profile capture will undo the change.
     state->writes.clear();
@@ -200,7 +204,7 @@ void keyboard_on_ec(const std::filesystem::path& root) {
           "support byte 2 bit 2 offers the keyboard without a HID controller, and nothing else");
     check(!owner.brightness_key(0xB9, 100) && state->writes.empty(), "the EC handles its own brightness key");
     owner.display_on(100);
-    owner.tick(8200, 0);
+    owner.tick(4200, 0);
     check(state->writes.empty(), "and its own keyboard when the display comes back on");
     {
         // A GM5AGFO (Monster ABRA A5 V19.3, EC 71.0) after boot, before any Fn backlight key: China mode is off.
@@ -647,7 +651,7 @@ void live(const std::filesystem::path& root) {
     lights.tick(100, 10000);
     lights.tick(101, 1000);
     lights.resume(1000);
-    lights.tick(9000, 0);
+    lights.tick(5000, 0);
     check(true, "real HID idle-off/wake and delayed reopen/restore calls accepted with injected time inputs");
 }
 void radio_check(const std::filesystem::path& root) {

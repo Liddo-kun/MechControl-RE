@@ -48,7 +48,7 @@ private:
     config::ProfileStore& store_;
     std::function<void(const std::string&)> log_;
     std::array<Handle, 4> handles_;
-    bool hardware_, sleeping_ = false;
+    bool hardware_, sleeping_ = false, resume_again_ = false;
     bool per_key_ = false; // The keyboard's controller is an ITE 8291 that takes a color for each key.
     bool four_zone_ = false; // The keyboard has four zones, each with its own color.
     ULONGLONG resume_at_ = 0, brightness_key_at_ = 0;
